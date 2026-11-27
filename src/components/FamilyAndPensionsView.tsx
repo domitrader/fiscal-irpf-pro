@@ -182,7 +182,7 @@ export const FamilyAndPensionsView: React.FC<FamilyAndPensionsViewProps> = ({
     <div className="space-y-6">
       {/* 1. Trabajo / Subsidio / Pensión */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Briefcase className="w-5 h-5 text-sky-500" />
             Trabajo, Subsidio o Pensión (Base General)
