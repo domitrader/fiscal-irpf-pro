@@ -19,6 +19,7 @@ import type {
   FiscalProfile,
   FullIrpfReport,
   RealEstateItem,
+  RealEstatePropertyType,
   RentaVitaliciaItem,
 } from '../types/fiscal';
 import {
@@ -63,14 +64,25 @@ export const FamilyAndPensionsView: React.FC<FamilyAndPensionsViewProps> = ({
 
   // Form Inmueble
   const [reLabel, setReLabel] = useState('');
-  const [reUsage, setReUsage] = useState<RealEstateItem['usage']>('Habitual');
+  const [rePropertyType, setRePropertyType] = useState<RealEstatePropertyType>('Vivienda Habitual');
+  const [reOwnershipPct, setReOwnershipPct] = useState('100');
+  const [reDaysInYear, setReDaysInYear] = useState('365');
   const [reCadastral, setReCadastral] = useState('');
   const [reRevised, setReRevised] = useState(true);
   const [reRentGross, setReRentGross] = useState('');
   const [reExpenses, setReExpenses] = useState('');
-  const [reHabitualReduction, setReHabitualReduction] = useState(true);
+  const [reRentalReductionPct, setReRentalReductionPct] = useState<0 | 50 | 60 | 70 | 90>(50);
+  const [reMortgagePre2013, setReMortgagePre2013] = useState('');
 
-  const previewRvPct = rvExemptOver65 ? 0 : getRentaVitaliciaTaxablePct(Number(rvAge) || 70);
+  const previewRvPct = getRentaVitaliciaTaxablePct(Number(rvAge) || 70);
+  const previewMortgageDeductionEur = Math.min(parseNum(reMortgagePre2013), 9040) * 0.15;
+
+  const isImputedType =
+    rePropertyType === 'Segunda Vivienda' ||
+    rePropertyType === 'Parking / Garaje Independiente';
+  const isRentedType =
+    rePropertyType === 'Vivienda Alquilada' ||
+    rePropertyType === 'Parking / Local Alquilado';
 
   const handleAddRentaVitalicia = (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,15 +111,33 @@ export const FamilyAndPensionsView: React.FC<FamilyAndPensionsViewProps> = ({
     e.preventDefault();
     if (!reLabel.trim()) return;
 
+    const usage: RealEstateItem['usage'] =
+      rePropertyType === 'Vivienda Habitual' || rePropertyType === 'Parking anexo Habitual'
+        ? 'Habitual'
+        : isImputedType
+          ? 'Segunda Vivienda'
+          : 'Alquilada';
+
+    const ownershipPct = Math.min(100, Math.max(1, parseNum(reOwnershipPct) || 100));
+    const daysInYear = Math.min(366, Math.max(1, Math.floor(parseNum(reDaysInYear) || 365)));
+    const effectiveReductionPct: 0 | 50 | 60 | 70 | 90 =
+      rePropertyType === 'Vivienda Alquilada' ? reRentalReductionPct : 0;
+
     const item: RealEstateItem = {
       id: createId('re'),
       label: reLabel.trim(),
-      usage: reUsage,
-      cadastralValueEur: parseNum(reCadastral),
+      usage,
+      propertyType: rePropertyType,
+      ownershipPct,
+      daysInYear,
+      cadastralValueEur: isImputedType ? parseNum(reCadastral) : 0,
       cadastralRevised: reRevised,
-      annualRentGrossEur: parseNum(reRentGross),
-      deductibleExpensesEur: parseNum(reExpenses),
-      isHabitualTenantReduction: reHabitualReduction,
+      annualRentGrossEur: isRentedType ? parseNum(reRentGross) : 0,
+      deductibleExpensesEur: isRentedType ? parseNum(reExpenses) : 0,
+      isHabitualTenantReduction: effectiveReductionPct > 0,
+      rentalReductionPct: effectiveReductionPct,
+      mortgagePre2013PaidEur:
+        rePropertyType === 'Vivienda Habitual' ? parseNum(reMortgagePre2013) : 0,
     };
 
     onUpdateProfile({
@@ -115,9 +145,12 @@ export const FamilyAndPensionsView: React.FC<FamilyAndPensionsViewProps> = ({
       realEstate: [...profile.realEstate, item],
     });
     setReLabel('');
+    setReOwnershipPct('100');
+    setReDaysInYear('365');
     setReCadastral('');
     setReRentGross('');
     setReExpenses('');
+    setReMortgagePre2013('');
   };
 
   const age = profile.familyCare.age;
@@ -267,6 +300,38 @@ export const FamilyAndPensionsView: React.FC<FamilyAndPensionsViewProps> = ({
               ))}
             </select>
           </label>
+
+          <div className="sm:col-span-2 lg:col-span-3 pt-1">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 rounded-xl border border-slate-200/80 dark:border-slate-700/70 bg-slate-50/70 dark:bg-slate-800/40 p-3">
+              <label className="block flex-1">
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  Modalidad de Tributación (Art. 84 LIRPF)
+                </span>
+                <select
+                  value={profile.jointFilingMode ?? 'individual'}
+                  onChange={(e) =>
+                    onUpdateProfile({
+                      ...profile,
+                      jointFilingMode: e.target.value as NonNullable<
+                        FiscalProfile['jointFilingMode']
+                      >,
+                    })
+                  }
+                  className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                >
+                  <option value="individual">Individual</option>
+                  <option value="conjunta_matrimonio">Conjunta Matrimonio (-3.400 €)</option>
+                  <option value="conjunta_monoparental">Conjunta Monoparental (-2.150 €)</option>
+                </select>
+              </label>
+              {report.reduccionConjuntaEur > 0 && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-mono font-bold shrink-0">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Reducción conjunta: -{formatEur(report.reduccionConjuntaEur)}
+                </span>
+              )}
+            </div>
+          </div>
         </div>
       </section>
 
@@ -784,14 +849,14 @@ export const FamilyAndPensionsView: React.FC<FamilyAndPensionsViewProps> = ({
               onChange={(e) => setRvExemptOver65(e.target.checked)}
               className="w-4 h-4 rounded accent-violet-600"
             />
-            Exenta por reinversión de mayores de 65 años (hasta 240.000 € · Art. 38.3 LIRPF) — tributa al 0%
+            Constituida por reinversión de mayores de 65 años (hasta 240.000 € · Art. 38.3 LIRPF — exenta la ganancia reinvertida; los cobros tributan según edad)
           </label>
         </form>
 
-        {profile.rentasVitalicias.length > 0 && (
+        {(profile.rentasVitalicias ?? []).length > 0 && (
           <div className="space-y-2">
-            {profile.rentasVitalicias.map((rv) => {
-              const pct = rv.isReinvestmentOver65 ? 0 : getRentaVitaliciaTaxablePct(rv.ageAtStart);
+            {(profile.rentasVitalicias ?? []).map((rv) => {
+              const pct = getRentaVitaliciaTaxablePct(rv.ageAtStart);
               const taxable = rv.annualGrossEur * pct;
               return (
                 <div
@@ -801,7 +866,7 @@ export const FamilyAndPensionsView: React.FC<FamilyAndPensionsViewProps> = ({
                   <div>
                     <span className="font-bold text-slate-900 dark:text-white">{rv.entity}</span>
                     <span className="ml-2 px-2 py-0.5 rounded-full font-mono font-bold bg-violet-500/15 text-violet-700 dark:text-violet-300">
-                      {rv.isReinvestmentOver65 ? 'Exenta >65 (0%)' : `Edad ${rv.ageAtStart} → ${formatPct(pct)}`}
+                      {`Edad ${rv.ageAtStart} → ${formatPct(pct)}${rv.isReinvestmentOver65 ? ' · Art. 38.3' : ''}`}
                     </span>
                   </div>
                   <div className="flex items-center gap-4 font-mono">
@@ -976,68 +1041,136 @@ export const FamilyAndPensionsView: React.FC<FamilyAndPensionsViewProps> = ({
         )}
       </section>
 
-      {/* 5. Inmuebles y Patrimonio Extranjero (720/721) */}
+      {/* 5. Inmuebles, Viviendas, Parkings + Doble Imposición (0588) + Patrimonio Extranjero */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <section className="lg:col-span-2 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Building2 className="w-5 h-5 text-sky-500" />
-              Inmuebles
-            </h2>
-            <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
-              Imputación / Alquiler neto: {formatEur(report.realEstateImputedAndRentNetEur)}
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Building2 className="w-5 h-5 text-sky-500" />
+                Inmuebles, Viviendas y Parkings
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Vivienda habitual (hipoteca pre-2013), parkings anexos o independientes, segundas residencias y alquileres.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                Imputación / Alquiler neto: {formatEur(report.realEstateImputedAndRentNetEur)}
+              </span>
+              {report.deduccionViviendaPre2013Eur > 0 && (
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                  Hipoteca pre-2013: -{formatEur(report.deduccionViviendaPre2013Eur)}
+                </span>
+              )}
+            </div>
           </div>
 
-          <form onSubmit={handleAddRealEstate} className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-            <label className="block">
+          <form onSubmit={handleAddRealEstate} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+            <label className="block sm:col-span-2 lg:col-span-2">
               <span className="text-xs font-medium text-slate-600 dark:text-slate-400">Nombre / Ref *</span>
               <input
                 type="text"
-                placeholder="Ej. Piso playa"
+                placeholder="Ej. Piso habitual / Parking C/ Mayor"
                 value={reLabel}
                 onChange={(e) => setReLabel(e.target.value)}
                 required
                 className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
               />
             </label>
-            <label className="block">
-              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">Uso</span>
+            <label className="block sm:col-span-2 lg:col-span-2">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">Tipo de inmueble</span>
               <select
-                value={reUsage}
-                onChange={(e) => setReUsage(e.target.value as RealEstateItem['usage'])}
+                value={rePropertyType}
+                onChange={(e) => setRePropertyType(e.target.value as RealEstatePropertyType)}
                 className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
               >
-                <option value="Habitual">Vivienda Habitual (0 €)</option>
+                <option value="Vivienda Habitual">Vivienda Habitual (0 € · hipoteca pre-2013)</option>
+                <option value="Parking anexo Habitual">Parking anexo Habitual (exento 0 €)</option>
+                <option value="Parking / Garaje Independiente">Parking / Garaje Independiente (imputación)</option>
                 <option value="Segunda Vivienda">Segunda Vivienda (imputación)</option>
-                <option value="Alquilada">Alquilada</option>
+                <option value="Vivienda Alquilada">Vivienda Alquilada</option>
+                <option value="Parking / Local Alquilado">Parking / Local Alquilado (0% red.)</option>
               </select>
             </label>
-            {reUsage === 'Segunda Vivienda' && (
-              <label className="block">
+
+            <label className="block">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">% propiedad</span>
+              <input
+                type="number"
+                step="any"
+                min="1"
+                max="100"
+                value={reOwnershipPct}
+                onChange={(e) => setReOwnershipPct(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">Días en el año</span>
+              <input
+                type="number"
+                min="1"
+                max="366"
+                value={reDaysInYear}
+                onChange={(e) => setReDaysInYear(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
+              />
+            </label>
+
+            {rePropertyType === 'Vivienda Habitual' && (
+              <div className="sm:col-span-2 space-y-1">
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                    Hipoteca pagada pre-2013 (€)
+                  </span>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    placeholder="0"
+                    value={reMortgagePre2013}
+                    onChange={(e) => setReMortgagePre2013(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
+                  />
+                </label>
+                {parseNum(reMortgagePre2013) > 0 && (
+                  <div className="text-[11px] font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                    ✓ Deducción 15% (máx. 1.356 €): {formatEur(previewMortgageDeductionEur)}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {isImputedType && (
+              <label className="block sm:col-span-2">
                 <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                  Valor catastral €
+                  Valor catastral (€)
                 </span>
                 <input
                   type="number"
                   step="any"
                   min="0"
+                  placeholder="60000"
                   value={reCadastral}
                   onChange={(e) => setReCadastral(e.target.value)}
                   className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
                 />
               </label>
             )}
-            {reUsage === 'Alquilada' && (
+
+            {isRentedType && (
               <>
                 <label className="block">
                   <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                    Alquiler bruto/año €
+                    Alquiler bruto/año (€)
                   </span>
                   <input
                     type="number"
                     step="any"
                     min="0"
+                    placeholder="9600"
                     value={reRentGross}
                     onChange={(e) => setReRentGross(e.target.value)}
                     className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
@@ -1045,12 +1178,13 @@ export const FamilyAndPensionsView: React.FC<FamilyAndPensionsViewProps> = ({
                 </label>
                 <label className="block">
                   <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                    Gastos deducibles €
+                    Gastos deducibles (€)
                   </span>
                   <input
                     type="number"
                     step="any"
                     min="0"
+                    placeholder="1800"
                     value={reExpenses}
                     onChange={(e) => setReExpenses(e.target.value)}
                     className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
@@ -1059,9 +1193,32 @@ export const FamilyAndPensionsView: React.FC<FamilyAndPensionsViewProps> = ({
               </>
             )}
 
-            <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2">
-              {reUsage === 'Segunda Vivienda' && (
-                <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+            {rePropertyType === 'Vivienda Alquilada' && (
+              <label className="block sm:col-span-2">
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  Reducción alquiler vivienda habitual
+                </span>
+                <select
+                  value={reRentalReductionPct}
+                  onChange={(e) =>
+                    setReRentalReductionPct(
+                      Number(e.target.value) as 0 | 50 | 60 | 70 | 90
+                    )
+                  }
+                  className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                >
+                  <option value={50}>50% (General Ley de Vivienda)</option>
+                  <option value={60}>60% (Contrato pre-26/05/2023)</option>
+                  <option value={70}>70% (Zona tensionada / joven 18–35)</option>
+                  <option value={90}>90% (Zona tensionada con rebaja ≥5%)</option>
+                  <option value={0}>0% (Sin reducción / temporada)</option>
+                </select>
+              </label>
+            )}
+
+            <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center justify-between gap-2 pt-1">
+              {isImputedType && (
+                <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={reRevised}
@@ -1069,17 +1226,6 @@ export const FamilyAndPensionsView: React.FC<FamilyAndPensionsViewProps> = ({
                     className="w-4 h-4 accent-sky-600"
                   />
                   Valor catastral revisado (1,1% en vez de 2%)
-                </label>
-              )}
-              {reUsage === 'Alquilada' && (
-                <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={reHabitualReduction}
-                    onChange={(e) => setReHabitualReduction(e.target.checked)}
-                    className="w-4 h-4 accent-sky-600"
-                  />
-                  Alquiler vivienda habitual inquilino (reducción 50%)
                 </label>
               )}
               <button
@@ -1094,97 +1240,229 @@ export const FamilyAndPensionsView: React.FC<FamilyAndPensionsViewProps> = ({
 
           {profile.realEstate.length > 0 && (
             <div className="space-y-2">
-              {profile.realEstate.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 px-3.5 py-2.5 text-xs"
-                >
-                  <div>
-                    <span className="font-bold text-slate-900 dark:text-white">{item.label}</span>
-                    <span className="ml-2 px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
-                      {item.usage}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-3 font-mono">
-                    {item.usage === 'Segunda Vivienda' && (
-                      <span>
-                        Catastral: {formatEur(item.cadastralValueEur)} ({item.cadastralRevised ? '1,1%' : '2%'})
+              {profile.realEstate.map((item) => {
+                const displayType = item.propertyType ?? item.usage;
+                const ownership = item.ownershipPct ?? 100;
+                const days = item.daysInYear ?? 365;
+                const redPct =
+                  typeof item.rentalReductionPct === 'number'
+                    ? item.rentalReductionPct
+                    : item.isHabitualTenantReduction
+                      ? 50
+                      : 0;
+                return (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-bold text-slate-900 dark:text-white">{item.label}</span>
+                      <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+                        {displayType}
                       </span>
-                    )}
-                    {item.usage === 'Alquilada' && (
-                      <span>
-                        Alquiler: {formatEur(item.annualRentGrossEur)} - {formatEur(item.deductibleExpensesEur)}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateProfile({
-                          ...profile,
-                          realEstate: profile.realEstate.filter((x) => x.id !== item.id),
-                        })
-                      }
-                      className="text-slate-400 hover:text-rose-500"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                      {(ownership !== 100 || days !== 365) && (
+                        <span className="px-2 py-0.5 rounded-full font-mono bg-sky-500/10 text-sky-700 dark:text-sky-300">
+                          {ownership}% · {days}d
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 font-mono">
+                      {(displayType === 'Segunda Vivienda' ||
+                        displayType === 'Parking / Garaje Independiente') && (
+                        <span>
+                          Catastral: {formatEur(item.cadastralValueEur)} ({item.cadastralRevised ? '1,1%' : '2%'})
+                        </span>
+                      )}
+                      {(displayType === 'Vivienda Alquilada' ||
+                        displayType === 'Parking / Local Alquilado' ||
+                        item.usage === 'Alquilada') && (
+                        <span>
+                          Alquiler: {formatEur(item.annualRentGrossEur)} - {formatEur(item.deductibleExpensesEur)}
+                          {displayType === 'Vivienda Alquilada' && redPct > 0 ? ` (-${redPct}%)` : ''}
+                        </span>
+                      )}
+                      {(item.mortgagePre2013PaidEur ?? 0) > 0 && (
+                        <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                          Hipoteca pre-2013: {formatEur(item.mortgagePre2013PaidEur ?? 0)}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateProfile({
+                            ...profile,
+                            realEstate: profile.realEstate.filter((x) => x.id !== item.id),
+                          })
+                        }
+                        className="text-slate-400 hover:text-rose-500"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
+
+          {/* Alquiler pagado como inquilino (Deducción Cataluña) */}
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+              <label className="block flex-1">
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  Alquiler pagado como inquilino (€ · vivienda habitual)
+                </span>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={profile.tenantRentPaidEur || ''}
+                  onChange={(e) =>
+                    onUpdateProfile({
+                      ...profile,
+                      tenantRentPaidEur: parseNum(e.target.value),
+                    })
+                  }
+                  placeholder="0"
+                  className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
+                />
+              </label>
+
+              {report.deduccionAlquilerCatalunyaEur > 0 ? (
+                <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-mono font-bold shrink-0">
+                  <CheckCircle2 className="w-4 h-4" />
+                  Deducción Cataluña alquiler: {formatEur(report.deduccionAlquilerCatalunyaEur)}
+                </span>
+              ) : (profile.tenantRentPaidEur ?? 0) > 0 ? (
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 sm:max-w-xs leading-snug">
+                  {profile.ccaa === 'Cataluña'
+                    ? 'No aplica deducción autonómica Cataluña con los límites actuales de renta/edad/situación.'
+                    : `Deducción autonómica de alquiler disponible en Cataluña (CCAA actual: ${profile.ccaa}).`}
+                </span>
+              ) : null}
+            </div>
+          </div>
         </section>
 
-        {/* Patrimonio en el Extranjero */}
-        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-          <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <Globe className="w-5 h-5 text-rose-500" />
-            Patrimonio Extranjero
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Control automático de alertas informativas Modelo 720 y Modelo 721 (&gt;50.000 €).
-          </p>
+        {/* Columna derecha: Doble Imposición Internacional (0588) + Patrimonio Extranjero (720/721) */}
+        <div className="space-y-5">
+          {/* Doble Imposición Internacional (Casilla 0588) */}
+          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3.5">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Scale className="w-5 h-5 text-emerald-500 shrink-0" />
+                  Doble Imposición Internacional
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Casilla 0588 · Dividendos USA / Extranjeros (ej. 15% retenido en origen en DEGIRO o IBKR).
+                </p>
+              </div>
+            </div>
 
-          <label className="block">
-            <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-              Valores/Cuentas en extranjero (€ · Modelo 720)
-            </span>
-            <input
-              type="number"
-              step="any"
-              min="0"
-              value={profile.foreignSecuritiesValueEur || ''}
-              onChange={(e) =>
-                onUpdateProfile({
-                  ...profile,
-                  foreignSecuritiesValueEur: parseNum(e.target.value),
-                })
-              }
-              placeholder="0"
-              className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
-            />
-          </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                Dividendos extranjeros brutos (€)
+              </span>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={profile.foreignDividendsGrossEur || ''}
+                onChange={(e) =>
+                  onUpdateProfile({
+                    ...profile,
+                    foreignDividendsGrossEur: parseNum(e.target.value),
+                  })
+                }
+                placeholder="0"
+                className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
+              />
+            </label>
 
-          <label className="block">
-            <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-              Cripto en exchanges extranjeros (€ · Modelo 721)
-            </span>
-            <input
-              type="number"
-              step="any"
-              min="0"
-              value={profile.foreignCryptoValueEur || ''}
-              onChange={(e) =>
-                onUpdateProfile({
-                  ...profile,
-                  foreignCryptoValueEur: parseNum(e.target.value),
-                })
-              }
-              placeholder="0"
-              className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
-            />
-          </label>
-        </section>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                Impuesto pagado en origen (€)
+              </span>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={profile.foreignTaxPaidEur || ''}
+                onChange={(e) =>
+                  onUpdateProfile({
+                    ...profile,
+                    foreignTaxPaidEur: parseNum(e.target.value),
+                  })
+                }
+                placeholder="0"
+                className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
+              />
+            </label>
+
+            <div
+              className={`rounded-xl border px-3 py-2.5 flex items-center justify-between text-xs font-mono ${
+                report.deduccionDobleImposicion0588Eur > 0
+                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-bold'
+                  : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              <span>Deducción Casilla 0588:</span>
+              <span>{formatEur(report.deduccionDobleImposicion0588Eur)}</span>
+            </div>
+          </section>
+
+          {/* Patrimonio en el Extranjero */}
+          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Globe className="w-5 h-5 text-rose-500" />
+              Patrimonio Extranjero
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Control automático de alertas informativas Modelo 720 y Modelo 721 (&gt;50.000 €).
+            </p>
+
+            <label className="block">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                Valores/Cuentas en extranjero (€ · Modelo 720)
+              </span>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={profile.foreignSecuritiesValueEur || ''}
+                onChange={(e) =>
+                  onUpdateProfile({
+                    ...profile,
+                    foreignSecuritiesValueEur: parseNum(e.target.value),
+                  })
+                }
+                placeholder="0"
+                className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                Cripto en exchanges extranjeros (€ · Modelo 721)
+              </span>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={profile.foreignCryptoValueEur || ''}
+                onChange={(e) =>
+                  onUpdateProfile({
+                    ...profile,
+                    foreignCryptoValueEur: parseNum(e.target.value),
+                  })
+                }
+                placeholder="0"
+                className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
+              />
+            </label>
+          </section>
+        </div>
       </div>
     </div>
   );

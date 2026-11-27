@@ -3,12 +3,14 @@ import {
   CheckCircle2,
   FileSpreadsheet,
   FileText,
+  Landmark,
   Lock,
   Plus,
   RefreshCw,
   Trash2,
   Upload,
   AlertCircle,
+  X,
 } from 'lucide-react';
 import type {
   AssetCategory,
@@ -20,6 +22,10 @@ import type {
 } from '../types/fiscal';
 import { detectAndParseCsv } from '../parsers/universalParsers';
 import { parseModelo100Pdf } from '../parsers/rentaPdfParser';
+import {
+  parseBankOrAeatPdf,
+  type ParsedBankOrAeatPdfResult,
+} from '../parsers/bankAndAeatPdfParser';
 import { createId, formatEur } from '../utils/format';
 
 interface ImportCenterViewProps {
@@ -46,24 +52,28 @@ const BROKER_OPTIONS: Array<{ label: string; value: 'AUTO' | SupportedSource }> 
 ];
 
 function txFingerprint(tx: BrokerTransaction): string {
+  const qty = Number.isFinite(tx.quantity) ? tx.quantity : 0;
+  const net = Number.isFinite(tx.netEur) ? tx.netEur : 0;
   return [
-    tx.date,
+    tx.date || '',
     tx.time ?? '',
-    tx.broker,
-    tx.isinOrSymbol.trim().toUpperCase(),
-    tx.quantity.toFixed(6),
-    tx.netEur.toFixed(2),
+    tx.broker || '',
+    (tx.isinOrSymbol || '').trim().toUpperCase(),
+    qty.toFixed(6),
+    net.toFixed(2),
   ].join('|');
 }
 
 function interestFingerprint(item: BankInterestEntry): string {
+  const gross = Number.isFinite(item.grossEur) ? item.grossEur : 0;
+  const wh = Number.isFinite(item.withholdingEur) ? item.withholdingEur : 0;
   return [
-    item.date,
-    item.entity.trim().toLowerCase(),
-    item.type,
-    item.grossEur.toFixed(2),
-    item.withholdingEur.toFixed(2),
-    item.concept.trim().toLowerCase(),
+    item.date || '',
+    (item.entity || '').trim().toLowerCase(),
+    item.type || 'Intereses',
+    gross.toFixed(2),
+    wh.toFixed(2),
+    (item.concept || '').trim().toLowerCase(),
   ].join('|');
 }
 
@@ -89,8 +99,18 @@ export const ImportCenterView: React.FC<ImportCenterViewProps> = ({
   } | null>(null);
   const [carryAppliedMsg, setCarryAppliedMsg] = useState<string | null>(null);
 
+  // Estado para Certificado Fiscal de Banco / Datos Fiscales AEAT (PDF)
+  const [bankPdfLoading, setBankPdfLoading] = useState(false);
+  const [bankPdfError, setBankPdfError] = useState<string | null>(null);
+  const [bankPdfDraft, setBankPdfDraft] = useState<ParsedBankOrAeatPdfResult | null>(null);
+  const [applyWorkFromPdf, setApplyWorkFromPdf] = useState(false);
+  const [applyInterestsFromPdf, setApplyInterestsFromPdf] = useState(true);
+  const [applyForeignDivsFromPdf, setApplyForeignDivsFromPdf] = useState(false);
+  const [bankPdfAppliedMsg, setBankPdfAppliedMsg] = useState<string | null>(null);
+
   const csvInputRef = useRef<HTMLInputElement>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
+  const bankPdfInputRef = useRef<HTMLInputElement>(null);
 
   // Formularios de entrada manual rápida
   const [manualTab, setManualTab] = useState<'tx' | 'interest' | 'loss'>('tx');
@@ -217,6 +237,120 @@ export const ImportCenterView: React.FC<ImportCenterViewProps> = ({
     setPdfFeedback({ importedYears, warnings: allWarnings });
     setPdfLoading(false);
     if (pdfInputRef.current) pdfInputRef.current.value = '';
+  };
+
+  const handleBankOrAeatPdfFile = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const file = files[0];
+    setBankPdfLoading(true);
+    setBankPdfError(null);
+    setBankPdfAppliedMsg(null);
+
+    try {
+      const parsed = await parseBankOrAeatPdf(file);
+      setBankPdfDraft(parsed);
+      setApplyWorkFromPdf(parsed.workGrossEur > 0 || parsed.workWithholdingEur > 0);
+      setApplyInterestsFromPdf(parsed.bankInterests.length > 0);
+      setApplyForeignDivsFromPdf(
+        parsed.foreignDividendsGrossEur > 0 || parsed.foreignTaxPaidEur > 0
+      );
+    } catch (err) {
+      setBankPdfError(
+        `No se pudo leer ${file.name}: ${err instanceof Error ? err.message : 'PDF no válido'}`
+      );
+      setBankPdfDraft(null);
+    } finally {
+      setBankPdfLoading(false);
+      if (bankPdfInputRef.current) bankPdfInputRef.current.value = '';
+    }
+  };
+
+  const updateDraftInterest = (
+    idx: number,
+    patch: Partial<BankInterestEntry>
+  ) => {
+    setBankPdfDraft((prev) => {
+      if (!prev) return prev;
+      const nextList = prev.bankInterests.map((item, i) =>
+        i === idx ? { ...item, ...patch } : item
+      );
+      return { ...prev, bankInterests: nextList };
+    });
+  };
+
+  const removeDraftInterest = (idx: number) => {
+    setBankPdfDraft((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        bankInterests: prev.bankInterests.filter((_, i) => i !== idx),
+      };
+    });
+  };
+
+  const handleApplyBankPdfToProfile = () => {
+    if (!bankPdfDraft) return;
+
+    const nextProfile: FiscalProfile = { ...profile };
+    const summaryParts: string[] = [];
+
+    if (applyInterestsFromPdf && bankPdfDraft.bankInterests.length > 0) {
+      const existingSet = new Set(profile.bankInterests.map(interestFingerprint));
+      const toAdd: BankInterestEntry[] = [];
+      let skipped = 0;
+
+      for (const item of bankPdfDraft.bankInterests) {
+        if (item.grossEur <= 0) continue;
+        const normalized: BankInterestEntry = {
+          ...item,
+          entity: item.entity.trim() || bankPdfDraft.entityName || 'Entidad Bancaria',
+        };
+        const fp = interestFingerprint(normalized);
+        if (existingSet.has(fp)) {
+          skipped++;
+        } else {
+          existingSet.add(fp);
+          toAdd.push(normalized);
+        }
+      }
+
+      if (toAdd.length > 0) {
+        nextProfile.bankInterests = [...profile.bankInterests, ...toAdd];
+      }
+      summaryParts.push(
+        `+${toAdd.length} partidas de intereses/dividendos${skipped > 0 ? ` (${skipped} duplicadas omitidas)` : ''}`
+      );
+    }
+
+    if (applyWorkFromPdf) {
+      nextProfile.workGrossIncomeEur = Math.max(0, bankPdfDraft.workGrossEur);
+      nextProfile.workWithholdingEur = Math.max(0, bankPdfDraft.workWithholdingEur);
+      summaryParts.push(
+        `Trabajo/Pensión actualizado (${formatEur(nextProfile.workGrossIncomeEur)} bruto · ${formatEur(nextProfile.workWithholdingEur)} ret.)`
+      );
+    }
+
+    if (applyForeignDivsFromPdf) {
+      nextProfile.foreignDividendsGrossEur = Math.max(
+        0,
+        bankPdfDraft.foreignDividendsGrossEur
+      );
+      nextProfile.foreignTaxPaidEur = Math.max(0, bankPdfDraft.foreignTaxPaidEur);
+      summaryParts.push(
+        `Dividendos extranjeros actualizados (${formatEur(nextProfile.foreignDividendsGrossEur)} · origen ${formatEur(nextProfile.foreignTaxPaidEur)})`
+      );
+    }
+
+    if (summaryParts.length === 0) {
+      setBankPdfAppliedMsg('Selecciona al menos un bloque para aplicar al perfil.');
+      return;
+    }
+
+    onUpdateProfile(nextProfile);
+    setBankPdfAppliedMsg(
+      `Datos de ${bankPdfDraft.entityName} aplicados: ${summaryParts.join(' · ')}.`
+    );
+    setBankPdfDraft(null);
   };
 
   const applyCarryforwardFromPastRentas = () => {
@@ -375,6 +509,381 @@ export const ImportCenterView: React.FC<ImportCenterViewProps> = ({
           🔒 100% privado en tu navegador: ningún PDF ni CSV sale de tu dispositivo. Todo se procesa y guarda localmente en tu equipo.
         </p>
       </div>
+
+      {/* TARJETA DESTACADA: Certificado Fiscal de Banco o Datos Fiscales AEAT (PDF) */}
+      <section className="rounded-2xl border-2 border-indigo-500/30 bg-gradient-to-br from-indigo-500/5 via-white to-emerald-500/5 dark:from-indigo-950/30 dark:via-slate-900 dark:to-emerald-950/20 p-5 space-y-4 shadow-sm">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Landmark className="w-5 h-5 text-indigo-500 shrink-0" />
+                Certificado Fiscal de Banco o Datos Fiscales AEAT (PDF)
+              </h2>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">
+                Auto-lectura local
+              </span>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              Acepta PDFs de <strong>BBVA, CaixaBank, MyInvestor, Santander, ING, Urbanitae, DEGIRO o Datos Fiscales AEAT</strong>. Extrae intereses, dividendos, retenciones y trabajo descartando NIF e IBAN.
+            </p>
+          </div>
+
+          <div className="shrink-0">
+            <input
+              ref={bankPdfInputRef}
+              type="file"
+              accept=".pdf,application/pdf"
+              className="hidden"
+              onChange={(e) => void handleBankOrAeatPdfFile(e.target.files)}
+            />
+            <button
+              type="button"
+              disabled={bankPdfLoading}
+              onClick={() => bankPdfInputRef.current?.click()}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold transition shadow-sm"
+            >
+              {bankPdfLoading ? (
+                <RefreshCw className="w-4 h-4 animate-spin" />
+              ) : (
+                <Upload className="w-4 h-4" />
+              )}
+              {bankPdfLoading ? 'Analizando PDF...' : 'Subir PDF Banco / AEAT'}
+            </button>
+          </div>
+        </div>
+
+        {bankPdfError && (
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{bankPdfError}</span>
+          </div>
+        )}
+
+        {bankPdfAppliedMsg && (
+          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs font-medium text-emerald-800 dark:text-emerald-200 flex items-start gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+            <span>{bankPdfAppliedMsg}</span>
+          </div>
+        )}
+
+        {/* Vista previa editable del PDF detectado */}
+        {bankPdfDraft && (
+          <div className="rounded-2xl border border-indigo-500/30 bg-white dark:bg-slate-900 p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-1 rounded-lg bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-xs font-bold">
+                  {bankPdfDraft.detectedType}
+                </span>
+                {bankPdfDraft.year && (
+                  <span className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-mono font-semibold">
+                    Ejercicio {bankPdfDraft.year}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setBankPdfDraft(null)}
+                className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-rose-500 transition"
+              >
+                <X className="w-4 h-4" />
+                Descartar
+              </button>
+            </div>
+
+            {/* Entidad editable */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block">
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  Entidad detectada
+                </span>
+                <input
+                  type="text"
+                  value={bankPdfDraft.entityName}
+                  onChange={(e) =>
+                    setBankPdfDraft({ ...bankPdfDraft, entityName: e.target.value })
+                  }
+                  className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                />
+              </label>
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60 px-3 py-2 flex flex-col justify-center">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Coincidencias detectadas
+                </span>
+                <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  {bankPdfDraft.rawMatchesCount} cifras extraídas · Revisa y edita antes de aplicar
+                </span>
+              </div>
+            </div>
+
+            {/* Bloque A: Trabajo / Pensión */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 space-y-3">
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={applyWorkFromPdf}
+                  onChange={(e) => setApplyWorkFromPdf(e.target.checked)}
+                  className="w-4 h-4 rounded accent-indigo-600"
+                />
+                <span>
+                  Actualizar ingresos de Trabajo / Pensión y retención en el perfil
+                  {profile.workGrossIncomeEur > 0 && (
+                    <span className="ml-1 font-normal text-slate-500">
+                      (actual: {formatEur(profile.workGrossIncomeEur)})
+                    </span>
+                  )}
+                </span>
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Ingresos trabajo / pensión brutos (€)
+                  </span>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={bankPdfDraft.workGrossEur}
+                    onChange={(e) => {
+                      const val = Number(e.target.value.replace(',', '.'));
+                      setBankPdfDraft({
+                        ...bankPdfDraft,
+                        workGrossEur: Number.isFinite(val) ? Math.max(0, val) : 0,
+                      });
+                    }}
+                    className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-sm font-mono text-slate-900 dark:text-white"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Retención IRPF trabajo (€)
+                  </span>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={bankPdfDraft.workWithholdingEur}
+                    onChange={(e) => {
+                      const val = Number(e.target.value.replace(',', '.'));
+                      setBankPdfDraft({
+                        ...bankPdfDraft,
+                        workWithholdingEur: Number.isFinite(val) ? Math.max(0, val) : 0,
+                      });
+                    }}
+                    className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-sm font-mono text-slate-900 dark:text-white"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {/* Bloque B: Intereses y Dividendos bancarios */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={applyInterestsFromPdf}
+                    onChange={(e) => setApplyInterestsFromPdf(e.target.checked)}
+                    className="w-4 h-4 rounded accent-indigo-600"
+                  />
+                  <span>
+                    Sumar intereses / dividendos bancarios sin duplicar ({bankPdfDraft.bankInterests.length})
+                  </span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const yr = bankPdfDraft.year ?? profile.fiscalYear;
+                    setBankPdfDraft({
+                      ...bankPdfDraft,
+                      bankInterests: [
+                        ...bankPdfDraft.bankInterests,
+                        {
+                          id: createId('pdf-int'),
+                          date: `${yr}-12-31`,
+                          entity: bankPdfDraft.entityName || 'Entidad Bancaria',
+                          concept: `Intereses (${bankPdfDraft.entityName || 'Banco'})`,
+                          grossEur: 0,
+                          withholdingEur: 0,
+                          type: 'Intereses',
+                        },
+                      ],
+                    });
+                    setApplyInterestsFromPdf(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Añadir línea
+                </button>
+              </div>
+
+              {bankPdfDraft.bankInterests.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  No se detectaron partidas de intereses o dividendos bancarios en este PDF.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {bankPdfDraft.bankInterests.map((item, idx) => (
+                    <div
+                      key={item.id}
+                      className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2.5"
+                    >
+                      <input
+                        type="text"
+                        value={item.entity}
+                        onChange={(e) => updateDraftInterest(idx, { entity: e.target.value })}
+                        placeholder="Entidad"
+                        className="sm:col-span-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+                      />
+                      <select
+                        value={item.type}
+                        onChange={(e) =>
+                          updateDraftInterest(idx, {
+                            type: e.target.value as BankInterestEntry['type'],
+                          })
+                        }
+                        className="sm:col-span-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1.5 text-xs text-slate-900 dark:text-white"
+                      >
+                        <option value="Intereses">Intereses</option>
+                        <option value="Dividendos">Dividendos</option>
+                        <option value="Promo">Promo</option>
+                      </select>
+                      <div className="grid grid-cols-2 gap-2 sm:col-span-5">
+                        <label className="block">
+                          <span className="text-[10px] text-slate-500">Bruto €</span>
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            value={item.grossEur}
+                            onChange={(e) => {
+                              const val = Number(e.target.value.replace(',', '.'));
+                              updateDraftInterest(idx, {
+                                grossEur: Number.isFinite(val) ? Math.max(0, val) : 0,
+                              });
+                            }}
+                            className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-xs font-mono text-slate-900 dark:text-white"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="text-[10px] text-slate-500">Retención €</span>
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            value={item.withholdingEur}
+                            onChange={(e) => {
+                              const val = Number(e.target.value.replace(',', '.'));
+                              updateDraftInterest(idx, {
+                                withholdingEur: Number.isFinite(val) ? Math.max(0, val) : 0,
+                              });
+                            }}
+                            className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-xs font-mono text-slate-900 dark:text-white"
+                          />
+                        </label>
+                      </div>
+                      <div className="sm:col-span-1 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => removeDraftInterest(idx)}
+                          className="p-1.5 text-slate-400 hover:text-rose-500"
+                          title="Quitar línea"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Bloque C: Dividendos extranjeros y retención en origen (Casilla 0588) */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 space-y-3">
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={applyForeignDivsFromPdf}
+                  onChange={(e) => setApplyForeignDivsFromPdf(e.target.checked)}
+                  className="w-4 h-4 rounded accent-indigo-600"
+                />
+                <span>
+                  Actualizar Dividendos extranjeros y Retención en origen (Casilla 0588)
+                </span>
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Dividendos extranjeros brutos (€)
+                  </span>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={bankPdfDraft.foreignDividendsGrossEur}
+                    onChange={(e) => {
+                      const val = Number(e.target.value.replace(',', '.'));
+                      setBankPdfDraft({
+                        ...bankPdfDraft,
+                        foreignDividendsGrossEur: Number.isFinite(val) ? Math.max(0, val) : 0,
+                      });
+                    }}
+                    className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-sm font-mono text-slate-900 dark:text-white"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Retención pagada en origen (€)
+                  </span>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={bankPdfDraft.foreignTaxPaidEur}
+                    onChange={(e) => {
+                      const val = Number(e.target.value.replace(',', '.'));
+                      setBankPdfDraft({
+                        ...bankPdfDraft,
+                        foreignTaxPaidEur: Number.isFinite(val) ? Math.max(0, val) : 0,
+                      });
+                    }}
+                    className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-sm font-mono text-slate-900 dark:text-white"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {bankPdfDraft.warnings.length > 0 && (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300 space-y-1">
+                {bankPdfDraft.warnings.map((w, i) => (
+                  <div key={i} className="flex items-start gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                    <span>{w}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setBankPdfDraft(null)}
+                className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyBankPdfToProfile}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold transition shadow-sm"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                Aplicar datos al perfil
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* ZONA 1: Brókers y Exchanges (CSV) */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">

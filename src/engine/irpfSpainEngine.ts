@@ -7,6 +7,7 @@ import type {
   FiscalProfile,
   FullIrpfReport,
   OptimizationTip,
+  RealEstatePropertyType,
 } from '../types/fiscal';
 
 const EPSILON = 1e-8;
@@ -546,20 +547,76 @@ export function calculateFullIrpfReport(
 ): FullIrpfReport {
   const fiscalYear = profile.fiscalYear;
 
-  // 1. Inmuebles (Base General)
+  // 1. Inmuebles (Base General + Hipoteca vivienda habitual pre-2013)
   let realEstateImputedAndRentNetEur = 0;
+  let mortgagePre2013TotalPaidEur = 0;
+  let hasIndependentParking = false;
+  let hasRentedParkingOrLocal = false;
+
   for (const item of profile.realEstate ?? []) {
-    if (item.usage === 'Habitual') {
-      continue;
-    } else if (item.usage === 'Segunda Vivienda') {
+    const effectiveType: RealEstatePropertyType =
+      item.propertyType ??
+      (item.usage === 'Habitual'
+        ? 'Vivienda Habitual'
+        : item.usage === 'Segunda Vivienda'
+          ? 'Segunda Vivienda'
+          : 'Vivienda Alquilada');
+
+    const ownershipPct =
+      typeof item.ownershipPct === 'number' && Number.isFinite(item.ownershipPct)
+        ? Math.min(100, Math.max(0, item.ownershipPct))
+        : 100;
+    const daysInYear =
+      typeof item.daysInYear === 'number' && Number.isFinite(item.daysInYear)
+        ? Math.min(365, Math.max(0, item.daysInYear))
+        : 365;
+
+    if (effectiveType === 'Vivienda Habitual' || effectiveType === 'Parking anexo Habitual') {
+      // Imputación 0 €; si existe hipoteca pre-2013, acumula base deducible (límite conjunto 9.040 €)
+      const mortgagePaid = Math.max(0, safeNum(item.mortgagePre2013PaidEur));
+      if (mortgagePaid > 0) {
+        mortgagePre2013TotalPaidEur += mortgagePaid;
+      }
+    } else if (
+      effectiveType === 'Segunda Vivienda' ||
+      effectiveType === 'Parking / Garaje Independiente'
+    ) {
+      if (effectiveType === 'Parking / Garaje Independiente') {
+        hasIndependentParking = true;
+      }
       const rate = item.cadastralRevised ? 0.011 : 0.02;
-      realEstateImputedAndRentNetEur += Math.max(0, safeNum(item.cadastralValueEur)) * rate;
-    } else if (item.usage === 'Alquilada') {
-      const netRent = safeNum(item.annualRentGrossEur) - safeNum(item.deductibleExpensesEur);
-      const factor = item.isHabitualTenantReduction ? 0.5 : 1;
-      realEstateImputedAndRentNetEur += Math.max(0, netRent * factor);
+      realEstateImputedAndRentNetEur +=
+        Math.max(0, safeNum(item.cadastralValueEur)) *
+        rate *
+        (ownershipPct / 100) *
+        (daysInYear / 365);
+    } else if (effectiveType === 'Vivienda Alquilada') {
+      const netRent =
+        (safeNum(item.annualRentGrossEur) - safeNum(item.deductibleExpensesEur)) *
+        (ownershipPct / 100);
+      if (netRent > 0) {
+        const reductionPct =
+          typeof item.rentalReductionPct === 'number' && Number.isFinite(item.rentalReductionPct)
+            ? Math.min(90, Math.max(0, item.rentalReductionPct))
+            : item.isHabitualTenantReduction
+              ? 50
+              : 0;
+        realEstateImputedAndRentNetEur += netRent * (1 - reductionPct / 100);
+      } else {
+        // Permite rendimiento neto negativo realista (gastos > ingresos)
+        realEstateImputedAndRentNetEur += netRent;
+      }
+    } else if (effectiveType === 'Parking / Local Alquilado') {
+      hasRentedParkingOrLocal = true;
+      const netRent =
+        (safeNum(item.annualRentGrossEur) - safeNum(item.deductibleExpensesEur)) *
+        (ownershipPct / 100);
+      // SIN reducción (0%, no es vivienda habitual)
+      realEstateImputedAndRentNetEur += netRent;
     }
   }
+
+  const rawDeduccionViviendaPre2013Eur = Math.min(mortgagePre2013TotalPaidEur, 9040) * 0.15;
 
   // 2. Base del Ahorro: Intereses/Dividendos bancarios del año + Rentas Vitalicias + FIFO
   let bankInterestsGrossEur = 0;
@@ -656,11 +713,27 @@ export function calculateFullIrpfReport(
   const baseLiquidableAhorroEur = baseImponibleAhorroEur;
 
   // 3. Base General: Trabajo + Rescates Plan de Pensiones + Art. 20 LIRPF
-  const pensionPlan = profile.pensionPlan;
+  const fc = profile.familyCare ?? {
+    age: 40,
+    disabilityLevel: 'Ninguna' as const,
+    needsThirdPartyHelp: false,
+    dependencyBenefitExemptEur: 0,
+    ascendantsOver65Count: 0,
+    ascendantsOver75Count: 0,
+    ascendantDisabilityDeductionCount: 0,
+    donationsEur: 0,
+  };
+  const pensionPlan = profile.pensionPlan ?? {
+    individualContributionEur: 0,
+    employerContributionEur: 0,
+    rescateCapitalEur: 0,
+    rescatePre2007Eligible: false,
+    rescateRentaAnualEur: 0,
+  };
   const rescateCapitalTaxable =
     Math.max(0, safeNum(pensionPlan.rescateCapitalEur)) *
     (pensionPlan.rescatePre2007Eligible ? 0.6 : 1);
-  const widowPensionAnnualEur = Math.max(0, safeNum(profile.familyCare.widowPensionAnnualEur));
+  const widowPensionAnnualEur = Math.max(0, safeNum(fc.widowPensionAnnualEur));
   const workGrossTotalEur =
     Math.max(0, safeNum(profile.workGrossIncomeEur)) +
     widowPensionAnnualEur +
@@ -710,6 +783,19 @@ export function calculateFullIrpfReport(
   const workNetReducedEur = Math.max(0, workNetBeforeArt20Eur - art20ReductionEur);
   const baseImponibleGeneralEur = Math.max(0, workNetReducedEur + realEstateImputedAndRentNetEur);
 
+  // Reducción por tributación conjunta (Art. 84.2.3º / 84.2.4º LIRPF)
+  // Si hay fallecimiento en el ejercicio (Casilla 0067), la tributación individual es obligatoria (Art. 82.2 LIRPF).
+  const hasDeceasedDate = Boolean((fc.deceasedDateInYear || '').trim());
+  const jointFilingMode = hasDeceasedDate ? 'individual' : (profile.jointFilingMode ?? 'individual');
+  const rawReduccionConjuntaEur =
+    jointFilingMode === 'conjunta_matrimonio'
+      ? 3400
+      : jointFilingMode === 'conjunta_monoparental'
+        ? 2150
+        : 0;
+  const reduccionConjuntaEur = Math.min(baseImponibleGeneralEur, rawReduccionConjuntaEur);
+  const baseGeneralAfterConjunta = Math.max(0, baseImponibleGeneralEur - reduccionConjuntaEur);
+
   // Reducción por aportaciones a Plan de Pensiones (Art. 52 LIRPF)
   const maxWork30 = workNetBeforeArt20Eur * 0.3;
   const indivContributionAllowed = Math.min(
@@ -723,14 +809,16 @@ export function calculateFullIrpfReport(
     Math.max(0, maxWork30 - indivContributionAllowed)
   );
   const pensionPlanReductionEur = Math.min(
-    baseImponibleGeneralEur,
+    baseGeneralAfterConjunta,
     indivContributionAllowed + employerContributionAllowed
   );
 
-  const baseLiquidableGeneralEur = Math.max(0, baseImponibleGeneralEur - pensionPlanReductionEur);
+  const baseLiquidableGeneralEur = Math.max(
+    0,
+    baseImponibleGeneralEur - reduccionConjuntaEur - pensionPlanReductionEur
+  );
 
   // 4. Mínimos Personales y Familiares (Art. 56-61 LIRPF)
-  const fc = profile.familyCare;
   const minimoContribuyenteEur = 5550;
 
   let minimoEdadEur = 0;
@@ -765,7 +853,7 @@ export function calculateFullIrpfReport(
   const cuotasWithoutPension =
     pensionPlanReductionEur > EPSILON
       ? computeCuotas(
-          baseImponibleGeneralEur,
+          baseGeneralAfterConjunta,
           baseLiquidableAhorroEur,
           minimoPersonalTotalEur,
           profile.ccaa
@@ -807,20 +895,67 @@ export function calculateFullIrpfReport(
       ? 300
       : 150
     : 0;
-  const remainingQuotaAfterDonations = Math.max(
-    0,
-    cuotasWithPension.cuotaIntegraTotalEur - deduccionDonativosEur
-  );
-  const deduccionViudedadCatalunyaEur = Math.min(
-    rawDeduccionViudedadCatalunyaEur,
-    remainingQuotaAfterDonations
+
+  // Deducción autonómica Cataluña por alquiler de vivienda habitual como inquilino
+  const tenantRentPaidEur = Math.max(0, safeNum(profile.tenantRentPaidEur));
+  const totalBaseImponibleForRent = baseImponibleGeneralEur + baseImponibleAhorroEur;
+  const isWidowOver65 =
+    safeNum(fc.age) >= 65 &&
+    (typeof widowedYear === 'number' || widowPensionAnnualEur > 0);
+  const isMonoparental = jointFilingMode === 'conjunta_monoparental';
+  const meetsCatalunyaRentCondition =
+    safeNum(fc.age) <= 32 ||
+    isWidowOver65 ||
+    fc.disabilityLevel === '>=65%' ||
+    isMonoparental;
+  const isCatalunyaRentEligible =
+    profile.ccaa === 'Cataluña' &&
+    tenantRentPaidEur > 0 &&
+    totalBaseImponibleForRent <= 20000 &&
+    meetsCatalunyaRentCondition;
+  const rawDeduccionAlquilerCatalunyaEur = isCatalunyaRentEligible
+    ? Math.min(tenantRentPaidEur * 0.1, isMonoparental ? 600 : 300)
+    : 0;
+
+  // Deducción por doble imposición internacional (Art. 80 LIRPF · Casilla 0588)
+  const foreignDividendsGrossEur = Math.max(0, safeNum(profile.foreignDividendsGrossEur));
+  const foreignTaxPaidEur = Math.max(0, safeNum(profile.foreignTaxPaidEur));
+  let rawDeduccionDobleImposicion0588Eur = 0;
+  if (foreignDividendsGrossEur > 0 && foreignTaxPaidEur > 0 && baseLiquidableAhorroEur > EPSILON) {
+    const treatyCappedForeignTax = Math.min(foreignTaxPaidEur, foreignDividendsGrossEur * 0.15);
+    const effectiveSavingsRate =
+      cuotasWithPension.cuotaIntegraAhorroEur / baseLiquidableAhorroEur;
+    const spanishTaxOnForeignDividends = effectiveSavingsRate * foreignDividendsGrossEur;
+    rawDeduccionDobleImposicion0588Eur = Math.max(
+      0,
+      Math.min(treatyCappedForeignTax, spanishTaxOnForeignDividends)
+    );
+  }
+
+  let remainingQuota = Math.max(0, cuotasWithPension.cuotaIntegraTotalEur - deduccionDonativosEur);
+
+  const deduccionViviendaPre2013Eur = Math.min(rawDeduccionViviendaPre2013Eur, remainingQuota);
+  remainingQuota = Math.max(0, remainingQuota - deduccionViviendaPre2013Eur);
+
+  const deduccionViudedadCatalunyaEur = Math.min(rawDeduccionViudedadCatalunyaEur, remainingQuota);
+  remainingQuota = Math.max(0, remainingQuota - deduccionViudedadCatalunyaEur);
+
+  const deduccionAlquilerCatalunyaEur = Math.min(rawDeduccionAlquilerCatalunyaEur, remainingQuota);
+  remainingQuota = Math.max(0, remainingQuota - deduccionAlquilerCatalunyaEur);
+
+  const deduccionDobleImposicion0588Eur = Math.min(
+    rawDeduccionDobleImposicion0588Eur,
+    remainingQuota
   );
 
   const cuotaLiquidaEur = Math.max(
     0,
     cuotasWithPension.cuotaIntegraTotalEur -
       deduccionDonativosEur -
-      deduccionViudedadCatalunyaEur
+      deduccionViviendaPre2013Eur -
+      deduccionViudedadCatalunyaEur -
+      deduccionAlquilerCatalunyaEur -
+      deduccionDobleImposicion0588Eur
   );
 
   const deduccionAscendienteDiscapacidadEur =
@@ -1127,6 +1262,77 @@ export function calculateFullIrpfReport(
     });
   }
 
+  // Tip Hipoteca vivienda habitual pre-2013 (DT 18ª LIRPF)
+  if (deduccionViviendaPre2013Eur > 0) {
+    const remainingMortgageCap = Math.max(0, 9040 - mortgagePre2013TotalPaidEur);
+    tips.push({
+      id: 'mortgage-pre2013-applied',
+      severity: 'success',
+      title: `Deducción hipoteca vivienda habitual pre-2013: ${formatEur(deduccionViviendaPre2013Eur)}`,
+      detail: `Aplicado el 15% sobre ${formatEur(Math.min(mortgagePre2013TotalPaidEur, 9040))} pagados en hipoteca pre-2013 (límite 9.040 €/año = máx. 1.356 €).${
+        remainingMortgageCap > 100
+          ? ` Amortizar ${formatEur(remainingMortgageCap)} extra antes del 31/12 te generaría hasta ${formatEur(remainingMortgageCap * 0.15)} de ahorro fiscal adicional.`
+          : ''
+      }`,
+      estimatedSavingsEur: round2(deduccionViviendaPre2013Eur),
+    });
+  }
+
+  // Tips Parkings / Garajes (anexo habitual vs independiente vs alquilado)
+  if (hasIndependentParking) {
+    tips.push({
+      id: 'parking-independent-check',
+      severity: 'info',
+      title: 'Parking / garaje independiente con imputación de rentas',
+      detail: `Si la plaza de parking se adquirió conjuntamente con tu vivienda habitual (en el mismo edificio, máx. 2 plazas), puedes clasificarla como "Parking anexo Habitual" para que impute 0,00 € en IRPF.`,
+    });
+  }
+  if (hasRentedParkingOrLocal) {
+    tips.push({
+      id: 'parking-rented-iva-note',
+      severity: 'info',
+      title: 'Parking / local alquilado sin reducción de vivienda',
+      detail: `El alquiler de parkings o locales tributa al 100% de su rendimiento neto (sin reducción del 50%-90% de vivienda habitual). Recuerda que alquilar una plaza de garaje suelta suele estar sujeto al 21% de IVA (Modelo 303).`,
+    });
+  }
+
+  // Tip Deducción alquiler Cataluña como inquilino
+  if (deduccionAlquilerCatalunyaEur > 0) {
+    tips.push({
+      id: 'rent-catalunya-applied',
+      severity: 'success',
+      title: `Deducción autonómica Cataluña por alquiler: ${formatEur(deduccionAlquilerCatalunyaEur)}`,
+      detail: `Aplicado el 10% del alquiler pagado (${formatEur(tenantRentPaidEur)}) con límite de ${isMonoparental ? '600 € (familia monoparental)' : '300 €'}. Conserva el NIF del arrendador y el resguardo del depósito de fianza en el INCASÒL.`,
+      estimatedSavingsEur: round2(deduccionAlquilerCatalunyaEur),
+    });
+  }
+
+  // Tip Doble Imposición Internacional (Casilla 0588)
+  if (deduccionDobleImposicion0588Eur > 0) {
+    const excessForeignTax = Math.max(0, foreignTaxPaidEur - foreignDividendsGrossEur * 0.15);
+    tips.push({
+      id: 'double-taxation-0588',
+      severity: 'success',
+      title: `Doble imposición internacional (Casilla 0588): ${formatEur(deduccionDobleImposicion0588Eur)}`,
+      detail: `Recuperas ${formatEur(deduccionDobleImposicion0588Eur)} por retenciones en origen sobre dividendos extranjeros (${formatEur(foreignDividendsGrossEur)} brutos, límite Art. 80 LIRPF y tope convenio 15%).${
+        excessForeignTax > 1
+          ? ` Atención: hay ${formatEur(excessForeignTax)} retenidos por encima del 15% de convenio que no se recuperan en Renta y deben reclamarse a la hacienda extranjera (verifica tener activo el formulario W-8BEN en tu bróker).`
+          : ''
+      }`,
+      estimatedSavingsEur: round2(deduccionDobleImposicion0588Eur),
+    });
+  }
+
+  // Tip Tributación Conjunta (Art. 84)
+  if (reduccionConjuntaEur > 0) {
+    tips.push({
+      id: 'joint-filing-applied',
+      severity: 'info',
+      title: `Reducción por tributación conjunta aplicada: ${formatEur(reduccionConjuntaEur)}`,
+      detail: `Aplicada la reducción del Art. 84 LIRPF (${jointFilingMode === 'conjunta_matrimonio' ? '3.400 € matrimonio' : '2.150 € unidad monoparental'}) sobre la Base Imponible General. Compara siempre con la modalidad individual antes de confirmar el borrador.`,
+    });
+  }
+
   // Tip Régimen Foral
   if (profile.ccaa === 'País Vasco / Navarra (Foral)') {
     tips.push({
@@ -1147,6 +1353,7 @@ export function calculateFullIrpfReport(
     workNetReducedEur: round2(workNetReducedEur),
     realEstateImputedAndRentNetEur: round2(realEstateImputedAndRentNetEur),
     baseImponibleGeneralEur: round2(baseImponibleGeneralEur),
+    reduccionConjuntaEur: round2(reduccionConjuntaEur),
     pensionPlanReductionEur: round2(pensionPlanReductionEur),
     pensionPlanRealSavingsEur: round2(pensionPlanRealSavingsEur),
     baseLiquidableGeneralEur: round2(baseLiquidableGeneralEur),
@@ -1174,7 +1381,10 @@ export function calculateFullIrpfReport(
     cuotaIntegraAhorroEur: round2(cuotasWithPension.cuotaIntegraAhorroEur),
     cuotaIntegraTotalEur: round2(cuotasWithPension.cuotaIntegraTotalEur),
     deduccionDonativosEur: round2(deduccionDonativosEur),
+    deduccionViviendaPre2013Eur: round2(deduccionViviendaPre2013Eur),
     deduccionViudedadCatalunyaEur: round2(deduccionViudedadCatalunyaEur),
+    deduccionAlquilerCatalunyaEur: round2(deduccionAlquilerCatalunyaEur),
+    deduccionDobleImposicion0588Eur: round2(deduccionDobleImposicion0588Eur),
     deduccionAscendienteDiscapacidadEur: round2(deduccionAscendienteDiscapacidadEur),
     cuotaLiquidaEur: round2(cuotaLiquidaEur),
     retencionesTotalesEur: round2(retencionesTotalesEur),

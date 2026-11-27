@@ -73,15 +73,28 @@ export interface PensionPlanData {
   rescateRentaAnualEur: number; // Si rescata en forma de renta periódica
 }
 
+export type RealEstatePropertyType =
+  | 'Vivienda Habitual'
+  | 'Parking anexo Habitual'
+  | 'Parking / Garaje Independiente'
+  | 'Segunda Vivienda'
+  | 'Vivienda Alquilada'
+  | 'Parking / Local Alquilado';
+
 export interface RealEstateItem {
   id: string;
   label: string;
   usage: 'Habitual' | 'Segunda Vivienda' | 'Alquilada';
+  propertyType?: RealEstatePropertyType;
+  ownershipPct?: number; // Por defecto 100
+  daysInYear?: number; // Por defecto 365
   cadastralValueEur: number;
   cadastralRevised: boolean; // 1,1% si revisado, 2% si no
   annualRentGrossEur: number;
   deductibleExpensesEur: number;
   isHabitualTenantReduction: boolean; // Reducción 50% (Ley Vivienda)
+  rentalReductionPct?: 0 | 50 | 60 | 70 | 90; // Por defecto 50 si isHabitualTenantReduction, 0 en parkings/locales
+  mortgagePre2013PaidEur?: number; // Solo en Vivienda Habitual comprada antes del 01/01/2013 -> deducción 15% hasta 9.040 € (máx 1.356 €/año)
 }
 
 export interface FamilyCareAndDisability {
@@ -150,6 +163,11 @@ export interface FiscalProfile {
   // Patrimonio extranjero estimado (para alertas Modelo 720 y 721)
   foreignSecuritiesValueEur: number;
   foreignCryptoValueEur: number;
+  // Bloques fiscales avanzados (opcionales, 100% retrocompatibles)
+  tenantRentPaidEur?: number; // Alquiler pagado por vivienda habitual como inquilino
+  foreignDividendsGrossEur?: number; // Dividendos extranjeros brutos en el ejercicio
+  foreignTaxPaidEur?: number; // Retención en origen pagada en el extranjero (ej. 15% USA en DEGIRO)
+  jointFilingMode?: 'individual' | 'conjunta_matrimonio' | 'conjunta_monoparental'; // Por defecto 'individual'
 }
 
 export interface FifoLot {
@@ -214,6 +232,7 @@ export interface FullIrpfReport {
   workNetReducedEur: number;
   realEstateImputedAndRentNetEur: number;
   baseImponibleGeneralEur: number;
+  reduccionConjuntaEur: number; // 3.400 € matrimonio / 2.150 € monoparental (Art. 84.2.3º)
   pensionPlanReductionEur: number;
   pensionPlanRealSavingsEur: number;
   baseLiquidableGeneralEur: number;
@@ -241,7 +260,10 @@ export interface FullIrpfReport {
   cuotaIntegraAhorroEur: number;
   cuotaIntegraTotalEur: number;
   deduccionDonativosEur: number;
+  deduccionViviendaPre2013Eur: number;
   deduccionViudedadCatalunyaEur: number;
+  deduccionAlquilerCatalunyaEur: number;
+  deduccionDobleImposicion0588Eur: number;
   deduccionAscendienteDiscapacidadEur: number; // 1.200 €/año Art. 81 bis
   cuotaLiquidaEur: number;
   retencionesTotalesEur: number;

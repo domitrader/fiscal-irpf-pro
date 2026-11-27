@@ -24,7 +24,7 @@ export const Modelo100ReportView: React.FC<Modelo100ReportViewProps> = ({
   profile,
   report,
 }) => {
-  const deceasedDateRaw = (profile.familyCare.deceasedDateInYear || '').trim();
+  const deceasedDateRaw = (profile.familyCare?.deceasedDateInYear || '').trim();
   const deceasedDateEs = deceasedDateRaw ? formatEsDate(deceasedDateRaw) : null;
   const sucesionesDeadlineIso = deceasedDateRaw ? addMonthsUtc(deceasedDateRaw, 6) : null;
   const sucesionesDeadlineEs = sucesionesDeadlineIso ? formatEsDate(sucesionesDeadlineIso) : null;
@@ -67,6 +67,20 @@ export const Modelo100ReportView: React.FC<Modelo100ReportViewProps> = ({
       concept: 'Imputación de rentas y rendimientos netos de inmuebles',
       amount: report.realEstateImputedAndRentNetEur,
     },
+    ...(report.reduccionConjuntaEur > 0
+      ? [
+          {
+            section: 'Base General',
+            casilla: '0461',
+            concept: `Reducción por tributación conjunta (${
+              profile.jointFilingMode === 'conjunta_monoparental'
+                ? 'Monoparental'
+                : 'Matrimonio'
+            })`,
+            amount: -report.reduccionConjuntaEur,
+          } satisfies CasillaRow,
+        ]
+      : []),
     {
       section: 'Base General',
       casilla: '0465',
@@ -131,17 +145,47 @@ export const Modelo100ReportView: React.FC<Modelo100ReportViewProps> = ({
       concept: 'Deducciones (Donativos ONG + Ascendiente discapacidad Art. 81 bis)',
       amount: -(report.deduccionDonativosEur + report.deduccionAscendienteDiscapacidadEur),
     },
+    ...(report.deduccionViviendaPre2013Eur > 0
+      ? [
+          {
+            section: 'Liquidación',
+            casilla: '0547 / 0548',
+            concept: 'Deducción por inversión en vivienda habitual (compra pre-2013 · 15%)',
+            amount: -report.deduccionViviendaPre2013Eur,
+          } satisfies CasillaRow,
+        ]
+      : []),
     ...(report.deduccionViudedadCatalunyaEur > 0
       ? [
           {
             section: 'Liquidación',
             casilla: 'Aut. CAT',
             concept: `Deducción autonómica Cataluña por viudedad (${
-              profile.familyCare.widowedWithDependents
+              profile.familyCare?.widowedWithDependents
                 ? 'con descendientes a cargo'
                 : 'tarifa general'
             })`,
             amount: -report.deduccionViudedadCatalunyaEur,
+          } satisfies CasillaRow,
+        ]
+      : []),
+    ...(report.deduccionAlquilerCatalunyaEur > 0
+      ? [
+          {
+            section: 'Liquidación',
+            casilla: 'Aut. CAT',
+            concept: 'Deducción alquiler vivienda habitual Cataluña',
+            amount: -report.deduccionAlquilerCatalunyaEur,
+          } satisfies CasillaRow,
+        ]
+      : []),
+    ...(report.deduccionDobleImposicion0588Eur > 0
+      ? [
+          {
+            section: 'Liquidación',
+            casilla: '0588',
+            concept: 'Deducción por doble imposición internacional (dividendos extranjeros)',
+            amount: -report.deduccionDobleImposicion0588Eur,
           } satisfies CasillaRow,
         ]
       : []),
@@ -387,17 +431,17 @@ export const Modelo100ReportView: React.FC<Modelo100ReportViewProps> = ({
       <section className="space-y-3">
         <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
           <History className="w-4 h-4 text-sky-500" />
-          Historial de Rentas Importadas ({profile.pastRentas.length})
+          Historial de Rentas Importadas ({(profile.pastRentas ?? []).length})
         </h3>
 
-        {profile.pastRentas.length === 0 ? (
+        {(profile.pastRentas ?? []).length === 0 ? (
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
             Aún no has importado PDFs de Rentas anteriores. Sube tus Modelo 100 (2021–2025) desde la pestaña{' '}
             <strong className="text-slate-800 dark:text-slate-200">Importar</strong>.
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {profile.pastRentas.map((rec) => (
+            {(profile.pastRentas ?? []).map((rec) => (
               <div
                 key={rec.year}
                 className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5"
