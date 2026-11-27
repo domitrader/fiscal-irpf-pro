@@ -958,8 +958,22 @@ export function calculateFullIrpfReport(
       deduccionDobleImposicion0588Eur
   );
 
-  const deduccionAscendienteDiscapacidadEur =
-    Math.max(0, Math.floor(safeNum(fc.ascendantDisabilityDeductionCount))) * 1200;
+  // Art. 81 bis (100 €/mes = 1.200 €/año por ascendiente o cónyuge con discapacidad >=33% a cargo).
+  // Si el cónyuge/ascendiente (o el propio contribuyente) falleció durante el ejercicio, se prorratea automáticamente por los meses vividos (enero hasta el mes de fallecimiento inclusive).
+  const art81Count = Math.max(0, Math.floor(safeNum(fc.ascendantDisabilityDeductionCount)));
+  let art81Months = 12;
+  const deathRefDate = fc.spouseDisabilityDateOfDeath?.trim() || fc.deceasedDateInYear?.trim() || '';
+  if (deathRefDate && /^\d{4}-\d{2}-\d{2}$/.test(deathRefDate)) {
+    const [dYearStr, dMonthStr] = deathRefDate.split('-');
+    const dYear = parseInt(dYearStr, 10);
+    const dMonth = parseInt(dMonthStr, 10);
+    if (dYear === profile.fiscalYear && dMonth >= 1 && dMonth <= 12) {
+      art81Months = dMonth; // Ej: 2026-07-14 -> 7 meses (ene-jul) = 700 €
+    } else if (profile.fiscalYear > dYear) {
+      art81Months = 0; // En años posteriores al fallecimiento ya no corresponde
+    }
+  }
+  const deduccionAscendienteDiscapacidadEur = art81Count * art81Months * 100;
 
   // 7. Retenciones y Resultado de la declaración
   const retencionesTotalesEur =

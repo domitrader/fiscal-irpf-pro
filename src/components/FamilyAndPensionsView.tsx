@@ -488,7 +488,7 @@ export const FamilyAndPensionsView: React.FC<FamilyAndPensionsViewProps> = ({
 
           <label className="block">
             <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-              Ascendientes con discapacidad a cargo (1.200 €/año Art. 81 bis)
+              Cónyuge o ascendiente con discapacidad a cargo (Art. 81 bis · 100 €/mes)
             </span>
             <input
               type="number"
@@ -507,6 +507,31 @@ export const FamilyAndPensionsView: React.FC<FamilyAndPensionsViewProps> = ({
               className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
             />
           </label>
+
+          {profile.familyCare.ascendantDisabilityDeductionCount > 0 && (
+            <label className="block">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                Fecha fallecimiento del cónyuge/ascendiente (opcional · prorratea meses automático)
+              </span>
+              <input
+                type="date"
+                value={profile.familyCare.spouseDisabilityDateOfDeath || ''}
+                onChange={(e) =>
+                  onUpdateProfile({
+                    ...profile,
+                    familyCare: {
+                      ...profile.familyCare,
+                      spouseDisabilityDateOfDeath: e.target.value || undefined,
+                    },
+                  })
+                }
+                className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
+              />
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 block">
+                Ej.: 14/07/2026 calcula automáticamente 7 meses × 100 € = 700 € en 2026 (y 0 € en 2027).
+              </span>
+            </label>
+          )}
 
           <label className="block">
             <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
