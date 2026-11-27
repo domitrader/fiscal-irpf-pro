@@ -122,6 +122,29 @@ function addDaysUtc(isoDate: string, days: number): string | null {
   return formatIsoDateUtc(next);
 }
 
+export function addMonthsUtc(isoDate: string, months: number): string | null {
+  const parsed = parseIsoDateUtc(isoDate);
+  if (!parsed) return null;
+  const year = parsed.getUTCFullYear();
+  const month = parsed.getUTCMonth();
+  const day = parsed.getUTCDate();
+  const targetMonthIndex = month + months;
+  const targetYear = year + Math.floor(targetMonthIndex / 12);
+  const normalizedMonth = ((targetMonthIndex % 12) + 12) % 12;
+  const lastDayOfTargetMonth = new Date(Date.UTC(targetYear, normalizedMonth + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(day, lastDayOfTargetMonth);
+  return formatIsoDateUtc(new Date(Date.UTC(targetYear, normalizedMonth, clampedDay)));
+}
+
+export function formatEsDate(isoDate: string): string {
+  const parsed = parseIsoDateUtc(isoDate);
+  if (!parsed) return isoDate;
+  const d = String(parsed.getUTCDate()).padStart(2, '0');
+  const m = String(parsed.getUTCMonth() + 1).padStart(2, '0');
+  const y = parsed.getUTCFullYear();
+  return `${d}/${m}/${y}`;
+}
+
 function diffDaysUtc(isoA: string, isoB: string): number {
   const a = parseIsoDateUtc(isoA);
   const b = parseIsoDateUtc(isoB);
@@ -637,8 +660,10 @@ export function calculateFullIrpfReport(
   const rescateCapitalTaxable =
     Math.max(0, safeNum(pensionPlan.rescateCapitalEur)) *
     (pensionPlan.rescatePre2007Eligible ? 0.6 : 1);
+  const widowPensionAnnualEur = Math.max(0, safeNum(profile.familyCare.widowPensionAnnualEur));
   const workGrossTotalEur =
     Math.max(0, safeNum(profile.workGrossIncomeEur)) +
+    widowPensionAnnualEur +
     Math.max(0, safeNum(pensionPlan.rescateRentaAnualEur)) +
     rescateCapitalTaxable;
 
@@ -769,9 +794,33 @@ export function calculateFullIrpfReport(
   const restDonations = Math.max(0, eligibleDonationBase - 250);
   const deduccionDonativosEur = first250 * 0.8 + restDonations * 0.4;
 
-  const cuotaLiquidaEur = Math.max(
+  // Deducción autonómica Cataluña por viudedad (150 € general / 300 € con descendientes a cargo, año viudedad + 2 siguientes)
+  const widowedYear = fc.widowedYear;
+  const isCatalunyaWidowedEligible =
+    profile.ccaa === 'Cataluña' &&
+    typeof widowedYear === 'number' &&
+    Number.isFinite(widowedYear) &&
+    fiscalYear >= widowedYear &&
+    fiscalYear <= widowedYear + 2;
+  const rawDeduccionViudedadCatalunyaEur = isCatalunyaWidowedEligible
+    ? fc.widowedWithDependents
+      ? 300
+      : 150
+    : 0;
+  const remainingQuotaAfterDonations = Math.max(
     0,
     cuotasWithPension.cuotaIntegraTotalEur - deduccionDonativosEur
+  );
+  const deduccionViudedadCatalunyaEur = Math.min(
+    rawDeduccionViudedadCatalunyaEur,
+    remainingQuotaAfterDonations
+  );
+
+  const cuotaLiquidaEur = Math.max(
+    0,
+    cuotasWithPension.cuotaIntegraTotalEur -
+      deduccionDonativosEur -
+      deduccionViudedadCatalunyaEur
   );
 
   const deduccionAscendienteDiscapacidadEur =
@@ -991,6 +1040,65 @@ export function calculateFullIrpfReport(
     });
   }
 
+  // Tip Fallecimiento en el ejercicio (casilla 0067 + Sucesiones + Modelo H-100)
+  const deceasedDateRaw = (fc.deceasedDateInYear || '').trim();
+  if (deceasedDateRaw) {
+    const deceasedEs = formatEsDate(deceasedDateRaw);
+    const sucesionesDeadlineIso = addMonthsUtc(deceasedDateRaw, 6);
+    const sucesionesDeadlineEs = sucesionesDeadlineIso ? formatEsDate(sucesionesDeadlineIso) : null;
+    tips.push({
+      id: 'deceased-in-year',
+      severity: 'warning',
+      title: `Fallecimiento en el ejercicio (${deceasedEs} · Casilla 0067)`,
+      detail: `El periodo impositivo finaliza el ${deceasedEs} (indicar en casilla 0067) con tributación individual obligatoria. Los mínimos personales y por edad (${formatEur(minimoPersonalTotalEur)}) se aplican ENTEROS y NO se prorratean por días.${
+        sucesionesDeadlineEs
+          ? ` Recuerda el plazo legal de 6 meses para liquidar el Impuesto de Sucesiones: hasta el ${sucesionesDeadlineEs} (prorrogable 6 meses más si se pide en los primeros 5 meses).`
+          : ''
+      }`,
+    });
+
+    if (resultadoDeclaracionEur < 0) {
+      const refund = Math.abs(resultadoDeclaracionEur);
+      tips.push({
+        id: 'deceased-h100-refund',
+        severity: 'success',
+        title: `Devolución para herederos: presentar Modelo H-100 (${formatEur(refund)})`,
+        detail: `Al resultar la declaración del fallecido a devolver (${formatEur(refund)}), los herederos pueden solicitar el abono presentando el Modelo H-100 ante la AEAT junto con certificado de defunción, libro de familia, últimas voluntades y testamento o declaración de herederos.`,
+        estimatedSavingsEur: round2(refund),
+      });
+    }
+  }
+
+  // Tip Deducción autonómica Cataluña por viudedad
+  if (deduccionViudedadCatalunyaEur > 0 && typeof widowedYear === 'number') {
+    const hasOwnAndWidowPension =
+      safeNum(profile.workGrossIncomeEur) > 0 && widowPensionAnnualEur > 0;
+    tips.push({
+      id: 'widowed-catalunya-deduction',
+      severity: 'success',
+      title: `Deducción autonómica Cataluña por viudedad: ${formatEur(deduccionViudedadCatalunyaEur)}`,
+      detail: `Aplicada la deducción autonómica de Cataluña por quedar viudo/a (${
+        fc.widowedWithDependents ? '300 € con descendientes a cargo' : '150 € tarifa general'
+      }), válida en los ejercicios ${widowedYear}, ${widowedYear + 1} y ${widowedYear + 2}.${
+        hasOwnAndWidowPension
+          ? ' Además, si tanto tu pensión propia como la pensión de viudedad las abona la Seguridad Social (INSS), computan como un solo pagador a efectos de la obligación de declarar (límite 22.000 €).'
+          : ''
+      }`,
+      estimatedSavingsEur: round2(deduccionViudedadCatalunyaEur),
+    });
+  }
+
+  // Tip Herencia recibida (exenta en IRPF, tributa en Sucesiones)
+  const inheritanceValue = Math.max(0, safeNum(fc.inheritanceReceivedValueEur));
+  if (inheritanceValue > 0) {
+    tips.push({
+      id: 'inheritance-exempt-irpf',
+      severity: 'info',
+      title: `Herencia recibida (${formatEur(inheritanceValue)}): 0,00 € en el IRPF`,
+      detail: `La herencia tributa 0,00 € en el IRPF: va por el Impuesto sobre Sucesiones y Donaciones (con bonificación del 99% para el cónyuge en Cataluña). Además, la "plusvalía del muerto" está exenta en el IRPF del fallecido (Art. 33.3.b LIRPF) y la renuncia pura y simple a la legítima en Cataluña no genera ganancia en IRPF ni tributa como donación.`,
+    });
+  }
+
   // Tip Devolución voluntaria si no está obligado a declarar
   if (!mustFileReturn && resultadoDeclaracionEur < -1) {
     const refund = Math.abs(resultadoDeclaracionEur);
@@ -1066,6 +1174,7 @@ export function calculateFullIrpfReport(
     cuotaIntegraAhorroEur: round2(cuotasWithPension.cuotaIntegraAhorroEur),
     cuotaIntegraTotalEur: round2(cuotasWithPension.cuotaIntegraTotalEur),
     deduccionDonativosEur: round2(deduccionDonativosEur),
+    deduccionViudedadCatalunyaEur: round2(deduccionViudedadCatalunyaEur),
     deduccionAscendienteDiscapacidadEur: round2(deduccionAscendienteDiscapacidadEur),
     cuotaLiquidaEur: round2(cuotaLiquidaEur),
     retencionesTotalesEur: round2(retencionesTotalesEur),

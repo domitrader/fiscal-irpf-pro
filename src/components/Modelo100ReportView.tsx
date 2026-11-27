@@ -1,6 +1,7 @@
 import React from 'react';
-import { Download, FileCheck2, History, Printer } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Download, FileCheck2, History, Printer } from 'lucide-react';
 import type { FiscalProfile, FullIrpfReport } from '../types/fiscal';
+import { addMonthsUtc, formatEsDate } from '../engine/irpfSpainEngine';
 import { exportModelo100Csv } from '../parsers/universalParsers';
 import { downloadTextFile, formatEur, formatQty } from '../utils/format';
 
@@ -14,6 +15,7 @@ interface CasillaRow {
   casilla: string;
   concept: string;
   amount: number;
+  displayValue?: string;
   highlight?: 'result' | 'subtotal';
   showSign?: boolean;
 }
@@ -22,7 +24,24 @@ export const Modelo100ReportView: React.FC<Modelo100ReportViewProps> = ({
   profile,
   report,
 }) => {
+  const deceasedDateRaw = (profile.familyCare.deceasedDateInYear || '').trim();
+  const deceasedDateEs = deceasedDateRaw ? formatEsDate(deceasedDateRaw) : null;
+  const sucesionesDeadlineIso = deceasedDateRaw ? addMonthsUtc(deceasedDateRaw, 6) : null;
+  const sucesionesDeadlineEs = sucesionesDeadlineIso ? formatEsDate(sucesionesDeadlineIso) : null;
+
   const rows: CasillaRow[] = [
+    ...(deceasedDateEs
+      ? [
+          {
+            section: 'Datos Personales',
+            casilla: '0067',
+            concept:
+              'Fecha de fallecimiento en el ejercicio (tributación individual obligatoria · mínimos personales enteros)',
+            amount: 0,
+            displayValue: deceasedDateEs,
+          } satisfies CasillaRow,
+        ]
+      : []),
     {
       section: 'Base General',
       casilla: '0003',
@@ -112,6 +131,20 @@ export const Modelo100ReportView: React.FC<Modelo100ReportViewProps> = ({
       concept: 'Deducciones (Donativos ONG + Ascendiente discapacidad Art. 81 bis)',
       amount: -(report.deduccionDonativosEur + report.deduccionAscendienteDiscapacidadEur),
     },
+    ...(report.deduccionViudedadCatalunyaEur > 0
+      ? [
+          {
+            section: 'Liquidación',
+            casilla: 'Aut. CAT',
+            concept: `Deducción autonómica Cataluña por viudedad (${
+              profile.familyCare.widowedWithDependents
+                ? 'con descendientes a cargo'
+                : 'tarifa general'
+            })`,
+            amount: -report.deduccionViudedadCatalunyaEur,
+          } satisfies CasillaRow,
+        ]
+      : []),
     {
       section: 'Liquidación',
       casilla: '0609',
@@ -225,7 +258,7 @@ export const Modelo100ReportView: React.FC<Modelo100ReportViewProps> = ({
                             : ''
                       }`}
                     >
-                      {formatEur(row.amount, row.showSign)}
+                      {row.displayValue ?? formatEur(row.amount, row.showSign)}
                     </td>
                   </tr>
                 );
@@ -234,6 +267,51 @@ export const Modelo100ReportView: React.FC<Modelo100ReportViewProps> = ({
           </table>
         </div>
       </section>
+
+      {/* Aviso Fallecimiento (Casilla 0067) y Modelo H-100 */}
+      {deceasedDateEs && (
+        <section
+          className={`rounded-2xl border p-4 sm:p-5 space-y-2 text-xs sm:text-sm ${
+            report.resultadoDeclaracionEur < 0
+              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200'
+              : 'border-amber-500/35 bg-amber-500/10 text-amber-900 dark:text-amber-200'
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            {report.resultadoDeclaracionEur < 0 ? (
+              <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+            ) : (
+              <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            )}
+            <div className="space-y-1">
+              <h3 className="font-bold">
+                {report.resultadoDeclaracionEur < 0
+                  ? `Declaración de fallecido a devolver (${formatEur(Math.abs(report.resultadoDeclaracionEur))}) — Presentar Modelo H-100`
+                  : `Declaración de fallecido (Casilla 0067: ${deceasedDateEs})`}
+              </h3>
+              <p className="text-xs leading-relaxed">
+                Periodo impositivo cerrado el <strong>{deceasedDateEs}</strong> (tributación individual obligatoria,
+                mínimos personales y por edad aplicados <strong>enteros</strong>).
+                {sucesionesDeadlineEs && (
+                  <>
+                    {' '}
+                    Plazo de 6 meses para Impuesto de Sucesiones:{' '}
+                    <strong className="font-mono">{sucesionesDeadlineEs}</strong>.
+                  </>
+                )}
+                {report.resultadoDeclaracionEur < 0 && (
+                  <>
+                    {' '}
+                    Para cobrar la devolución, los herederos deben tramitar la solicitud mediante el{' '}
+                    <strong>Modelo H-100</strong> en la Sede Electrónica de la AEAT (adjuntando certificado de
+                    defunción, libro de familia, últimas voluntades y testamento o declaración de herederos).
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Desglose por ISIN / Activo listo para el gestor */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">

@@ -1,11 +1,15 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   Briefcase,
   Building2,
+  CheckCircle2,
   Globe,
   HeartHandshake,
+  Info,
   PiggyBank,
   Plus,
+  Scale,
   Sparkles,
   Trash2,
   Umbrella,
@@ -17,7 +21,11 @@ import type {
   RealEstateItem,
   RentaVitaliciaItem,
 } from '../types/fiscal';
-import { getRentaVitaliciaTaxablePct } from '../engine/irpfSpainEngine';
+import {
+  addMonthsUtc,
+  formatEsDate,
+  getRentaVitaliciaTaxablePct,
+} from '../engine/irpfSpainEngine';
 import { createId, formatEur, formatPct } from '../utils/format';
 
 interface FamilyAndPensionsViewProps {
@@ -123,6 +131,19 @@ export const FamilyAndPensionsView: React.FC<FamilyAndPensionsViewProps> = ({
   const hasPensionContrib =
     profile.pensionPlan.individualContributionEur > 0 ||
     profile.pensionPlan.employerContributionEur > 0;
+
+  const widowedYearVal = profile.familyCare.widowedYear ?? null;
+  const isCatalunyaWidowedWindow =
+    profile.ccaa === 'Cataluña' &&
+    typeof widowedYearVal === 'number' &&
+    Number.isFinite(widowedYearVal) &&
+    profile.fiscalYear >= widowedYearVal &&
+    profile.fiscalYear <= widowedYearVal + 2;
+  const theoreticalWidowDeduction = profile.familyCare.widowedWithDependents ? 300 : 150;
+
+  const deceasedDateVal = (profile.familyCare.deceasedDateInYear || '').trim();
+  const sucesionesDeadlineIso = deceasedDateVal ? addMonthsUtc(deceasedDateVal, 6) : null;
+  const sucesionesDeadlineEs = sucesionesDeadlineIso ? formatEsDate(sucesionesDeadlineIso) : null;
 
   return (
     <div className="space-y-6">
@@ -451,6 +472,230 @@ export const FamilyAndPensionsView: React.FC<FamilyAndPensionsViewProps> = ({
               {formatEur(report.deduccionAscendienteDiscapacidadEur)}
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* 2B. Viudedad, Fallecimiento en el Ejercicio y Herencia */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Scale className="w-5 h-5 text-indigo-500" />
+              Viudedad, Fallecimiento en el Ejercicio y Herencia
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Pensión de viudedad, deducción autonómica de Cataluña, casilla 0067 (fallecidos) y control informativo de herencias.
+            </p>
+          </div>
+          {isCatalunyaWidowedWindow && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Deducción Cataluña viudedad: {formatEur(report.deduccionViudedadCatalunyaEur)}
+              {report.deduccionViudedadCatalunyaEur < theoreticalWidowDeduction
+                ? ` (tope cuota · tarifa ${theoreticalWidowDeduction} €)`
+                : ''}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* Pensión de viudedad anual */}
+          <div className="space-y-1">
+            <label className="block">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                Pensión de viudedad anual (€)
+              </span>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={profile.familyCare.widowPensionAnnualEur || ''}
+                onChange={(e) =>
+                  onUpdateProfile({
+                    ...profile,
+                    familyCare: {
+                      ...profile.familyCare,
+                      widowPensionAnnualEur: parseNum(e.target.value),
+                    },
+                  })
+                }
+                placeholder="0"
+                className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
+              />
+            </label>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+              Se suma a rendimientos del trabajo. Jubilación + viudedad del INSS = <strong>1 solo pagador</strong>.
+            </p>
+          </div>
+
+          {/* Año de viudedad + descendientes */}
+          <div className="space-y-2">
+            <label className="block">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                Año en que quedó viudo/a (ej. 2026)
+              </span>
+              <input
+                type="number"
+                min="1950"
+                max="2100"
+                value={widowedYearVal ?? ''}
+                onChange={(e) => {
+                  const raw = e.target.value.trim();
+                  const parsed = raw === '' ? null : Math.floor(parseNum(raw));
+                  onUpdateProfile({
+                    ...profile,
+                    familyCare: {
+                      ...profile.familyCare,
+                      widowedYear: parsed && parsed > 0 ? parsed : null,
+                    },
+                  });
+                }}
+                placeholder="Ej. 2026"
+                className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
+              />
+            </label>
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(profile.familyCare.widowedWithDependents)}
+                onChange={(e) =>
+                  onUpdateProfile({
+                    ...profile,
+                    familyCare: {
+                      ...profile.familyCare,
+                      widowedWithDependents: e.target.checked,
+                    },
+                  })
+                }
+                className="w-4 h-4 rounded accent-emerald-600"
+              />
+              <span>Con descendientes a cargo (300 € en vez de 150 €)</span>
+            </label>
+            {widowedYearVal && (
+              <div className="text-[11px] leading-snug">
+                {isCatalunyaWidowedWindow ? (
+                  <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                    ✓ Aplica en Cataluña ({widowedYearVal}–{widowedYearVal + 2}):{' '}
+                    {formatEur(theoreticalWidowDeduction)}
+                  </span>
+                ) : profile.ccaa !== 'Cataluña' ? (
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Deducción autonómica exclusiva de Cataluña (CCAA actual: {profile.ccaa}).
+                  </span>
+                ) : (
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Fuera de ventana (aplica en {widowedYearVal}, {widowedYearVal + 1} y {widowedYearVal + 2}).
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Fecha de fallecimiento (Casilla 0067) */}
+          <div className="space-y-1">
+            <label className="block">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                Fecha de fallecimiento (Casilla 0067)
+              </span>
+              <input
+                type="date"
+                value={deceasedDateVal}
+                onChange={(e) =>
+                  onUpdateProfile({
+                    ...profile,
+                    familyCare: {
+                      ...profile.familyCare,
+                      deceasedDateInYear: e.target.value || undefined,
+                    },
+                  })
+                }
+                className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
+              />
+            </label>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+              Solo si este perfil corresponde a una persona fallecida en el ejercicio.
+            </p>
+          </div>
+
+          {/* Herencia recibida (€ · Exento en IRPF) */}
+          <div className="space-y-1">
+            <label className="block">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                Herencia recibida en el año (€ · Exento IRPF)
+              </span>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={profile.familyCare.inheritanceReceivedValueEur || ''}
+                onChange={(e) =>
+                  onUpdateProfile({
+                    ...profile,
+                    familyCare: {
+                      ...profile.familyCare,
+                      inheritanceReceivedValueEur: parseNum(e.target.value),
+                    },
+                  })
+                }
+                placeholder="0"
+                className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
+              />
+            </label>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+              Informativo: <strong>0,00 €</strong> en IRPF (tributa por Sucesiones).
+            </p>
+          </div>
+        </div>
+
+        {/* Aviso automático si hay fecha de fallecimiento */}
+        {deceasedDateVal && (
+          <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 space-y-2 text-xs text-amber-900 dark:text-amber-200">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <div className="font-bold">
+                  Fallecimiento registrado el {formatEsDate(deceasedDateVal)} (Casilla 0067)
+                </div>
+                <p className="leading-relaxed">
+                  El periodo impositivo termina en esa fecha y la tributación es{' '}
+                  <strong>individual obligatoria</strong>. Los{' '}
+                  <strong>mínimos personales y por edad ({formatEur(report.minimoPersonalTotalEur)}) se aplican ENTEROS</strong>{' '}
+                  (no se prorratean por días).
+                  {sucesionesDeadlineEs && (
+                    <>
+                      {' '}
+                      Plazo legal de 6 meses para liquidar el Impuesto de Sucesiones:{' '}
+                      <strong className="font-mono">{sucesionesDeadlineEs}</strong>.
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+
+            {report.resultadoDeclaracionEur < 0 && (
+              <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-emerald-800 dark:text-emerald-200 flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Devolución para herederos ({formatEur(Math.abs(report.resultadoDeclaracionEur))}):</strong>{' '}
+                  Al salir a devolver, los herederos pueden solicitar el cobro presentando el{' '}
+                  <strong>Modelo H-100</strong> ante la AEAT.
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Nota práctica sobre Sucesiones, Art. 33.3.b y legítima */}
+        <div className="rounded-xl border border-indigo-500/20 bg-indigo-500/5 px-3.5 py-2.5 text-xs text-slate-700 dark:text-slate-300 flex items-start gap-2">
+          <Info className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
+          <p className="leading-relaxed">
+            <strong>Herencias y Sucesiones (Cataluña):</strong> Lo recibido en herencia tributa{' '}
+            <strong>0,00 € en IRPF</strong> (va por Impuesto de Sucesiones, con bonificación del{' '}
+            <strong>99% para el cónyuge</strong> en Cataluña). La{' '}
+            <em>&ldquo;plusvalía del muerto&rdquo;</em> está exenta en el IRPF del fallecido (
+            <strong>Art. 33.3.b LIRPF</strong>) y la <strong>renuncia pura y simple a la legítima</strong>{' '}
+            en Cataluña no genera IRPF ni tributa como donación.
+          </p>
         </div>
       </section>
 

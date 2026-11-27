@@ -94,6 +94,11 @@ export interface FamilyCareAndDisability {
   ascendantDisabilityDeductionCount: number; // Deducción 1.200 €/año por ascendiente con discapacidad a cargo (Art. 81 bis)
   caregiverExpenseEur: number; // Gastos de cuidado de mayores/dependientes (orientativo autonómico)
   donationsEur: number; // Donativos ONG (80% primeros 250 €, 40% resto)
+  deceasedDateInYear?: string; // YYYY-MM-DD (casilla 0067)
+  widowedYear?: number | null; // Año de viudedad (Cataluña: 150 € / 300 € ese año + 2 siguientes)
+  widowedWithDependents?: boolean;
+  widowPensionAnnualEur?: number; // Pensión de viudedad anual (se suma a rendimientos del trabajo)
+  inheritanceReceivedValueEur?: number; // Informativo: 0 € en IRPF (tributa en Sucesiones)
 }
 
 export interface PastRentaRecord {
@@ -236,6 +241,7 @@ export interface FullIrpfReport {
   cuotaIntegraAhorroEur: number;
   cuotaIntegraTotalEur: number;
   deduccionDonativosEur: number;
+  deduccionViudedadCatalunyaEur: number;
   deduccionAscendienteDiscapacidadEur: number; // 1.200 €/año Art. 81 bis
   cuotaLiquidaEur: number;
   retencionesTotalesEur: number;
