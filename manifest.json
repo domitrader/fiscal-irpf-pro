@@ -1,0 +1,19 @@
+{
+  "name": "FiscalIRPF Pro · Planificador Fiscal España",
+  "short_name": "FiscalIRPF",
+  "description": "Planificador fiscal familiar IRPF España, FIFO multi-bróker, cripto y Modelo 100 100% privado en local.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#070B14",
+  "theme_color": "#070B14",
+  "orientation": "portrait-primary",
+  "lang": "es-ES",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
