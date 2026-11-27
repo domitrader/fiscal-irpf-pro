@@ -357,44 +357,48 @@ export const Modelo100ReportView: React.FC<Modelo100ReportViewProps> = ({
         </section>
       )}
 
-      {/* Desglose por ISIN / Activo listo para el gestor */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800">
-          <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-            Desglose FIFO por ISIN / Activo para el Gestor ({report.fifo.assets.length})
-          </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Valores de transmisión, adquisición FIFO, pérdidas diferidas por Regla de los 2 meses y saldo computable.
-          </p>
-        </div>
+      {/* Desglose por ISIN / Activo listo para el gestor (SOLO vendidos en el ejercicio fiscal) */}
+      {(() => {
+        const soldAssetsYear = report.fifo.assets.filter((a) => a.salesCountYear > 0);
+        return (
+          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800">
+              <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                Desglose FIFO {report.fiscalYear} para el Gestor ({soldAssetsYear.length}{' '}
+                {soldAssetsYear.length === 1 ? 'valor vendido' : 'valores vendidos'} en {report.fiscalYear})
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Solo se incluyen activos con ventas en {report.fiscalYear} (los únicos que deben declararse en las casillas 0326–0338 / 1800–1814).
+              </p>
+            </div>
 
-        {report.fifo.assets.length === 0 ? (
-          <div className="p-6 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-            Sin operaciones de valores o criptomonedas registradas en este perfil.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300">
-                <tr>
-                  <th className="px-3.5 py-2.5 font-semibold">ISIN / Ticker</th>
-                  <th className="px-3.5 py-2.5 font-semibold">Activo</th>
-                  <th className="px-3.5 py-2.5 font-semibold text-right">Ventas</th>
-                  <th className="px-3.5 py-2.5 font-semibold text-right">Transmisión</th>
-                  <th className="px-3.5 py-2.5 font-semibold text-right">Adquisición</th>
-                  <th className="px-3.5 py-2.5 font-semibold text-right">Diferida 2M</th>
-                  <th className="px-3.5 py-2.5 font-semibold text-right">Neto Computable</th>
-                  <th className="px-3.5 py-2.5 font-semibold text-right">Abierto</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {report.fifo.assets.map((asset) => (
-                  <tr key={`${asset.category}::${asset.isinOrSymbol}`}>
-                    <td className="px-3.5 py-2.5 font-mono font-semibold">{asset.isinOrSymbol}</td>
-                    <td className="px-3.5 py-2.5">
-                      <div className="font-medium text-slate-900 dark:text-white">{asset.name}</div>
-                      <div className="text-[11px] text-slate-400">{asset.category}</div>
-                    </td>
+            {soldAssetsYear.length === 0 ? (
+              <div className="p-6 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                Sin ventas de acciones, ETFs o criptomonedas en {report.fiscalYear}. No hay nada que declarar en transmisiones patrimoniales.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300">
+                    <tr>
+                      <th className="px-3.5 py-2.5 font-semibold">ISIN / Ticker</th>
+                      <th className="px-3.5 py-2.5 font-semibold">Activo</th>
+                      <th className="px-3.5 py-2.5 font-semibold text-right">Ventas</th>
+                      <th className="px-3.5 py-2.5 font-semibold text-right">Transmisión</th>
+                      <th className="px-3.5 py-2.5 font-semibold text-right">Adquisición</th>
+                      <th className="px-3.5 py-2.5 font-semibold text-right">Diferida 2M</th>
+                      <th className="px-3.5 py-2.5 font-semibold text-right">Neto Computable</th>
+                      <th className="px-3.5 py-2.5 font-semibold text-right">Abierto</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {soldAssetsYear.map((asset) => (
+                      <tr key={`${asset.category}::${asset.isinOrSymbol}`}>
+                        <td className="px-3.5 py-2.5 font-mono font-semibold">{asset.isinOrSymbol}</td>
+                        <td className="px-3.5 py-2.5">
+                          <div className="font-medium text-slate-900 dark:text-white">{asset.name}</div>
+                          <div className="text-[11px] text-slate-400">{asset.category}</div>
+                        </td>
                     <td className="px-3.5 py-2.5 text-right font-mono">{asset.salesCountYear}</td>
                     <td className="px-3.5 py-2.5 text-right font-mono">
                       {formatEur(asset.proceedsYearEur)}
@@ -425,10 +429,12 @@ export const Modelo100ReportView: React.FC<Modelo100ReportViewProps> = ({
             </table>
           </div>
         )}
-      </section>
+          </section>
+        );
+      })()}
 
-      {/* Historial de Rentas Importadas (pastRentas) */}
-      <section className="space-y-3">
+      {/* Historial de Rentas Importadas (pastRentas) - solo pantalla, no ensucia el PDF de este año */}
+      <section className="space-y-3 no-print">
         <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
           <History className="w-4 h-4 text-sky-500" />
           Historial de Rentas Importadas ({(profile.pastRentas ?? []).length})
