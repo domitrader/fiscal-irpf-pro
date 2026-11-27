@@ -6,9 +6,11 @@ import {
   HeartHandshake,
   Layers,
   LayoutDashboard,
+  Monitor,
   Moon,
   Plus,
   ShieldCheck,
+  Smartphone,
   Sun,
   Trash2,
   Upload,
@@ -60,6 +62,14 @@ export default function App() {
   });
 
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [showLogoMenu, setShowLogoMenu] = useState(false);
+  const [viewMode, setViewMode] = useState<'mobile' | 'desktop'>(() => {
+    try {
+      return localStorage.getItem('fiscal_irpf_pro_view_mode_v1') === 'desktop' ? 'desktop' : 'mobile';
+    } catch {
+      return 'mobile';
+    }
+  });
   const [newProfileName, setNewProfileName] = useState('');
   const [newProfileRole, setNewProfileRole] = useState<FiscalProfile['role']>('Familiar');
   const [newProfileCcaa, setNewProfileCcaa] = useState<ComunidadAutonoma>('Cataluña');
@@ -70,6 +80,23 @@ export default function App() {
   useEffect(() => {
     saveStoreState(store);
   }, [store]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('fiscal_irpf_pro_view_mode_v1', viewMode);
+    } catch {
+      // ignore
+    }
+    const meta = document.querySelector('meta[name="viewport"]');
+    if (meta) {
+      meta.setAttribute(
+        'content',
+        viewMode === 'desktop'
+          ? 'width=1180, initial-scale=0.35, maximum-scale=3.0, user-scalable=yes'
+          : 'width=device-width, initial-scale=1.0'
+      );
+    }
+  }, [viewMode]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -158,19 +185,78 @@ export default function App() {
       {/* Cabecera Sticky */}
       <header className="sticky top-0 z-30 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/90 dark:bg-[#070B14]/90 backdrop-blur-md no-print">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
-          {/* Logo */}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-sky-500 flex items-center justify-center text-white shadow-sm shrink-0">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="font-extrabold tracking-tight text-sm sm:text-base text-slate-900 dark:text-white leading-tight truncate">
-                FiscalIRPF <span className="text-emerald-500">Pro</span>
+          {/* Logo clickable: abre menú flotante de vista Móvil / Escritorio sin ocupar espacio extra */}
+          <div className="relative min-w-0">
+            <button
+              type="button"
+              onClick={() => setShowLogoMenu((prev) => !prev)}
+              title="Cambiar vista Móvil / Escritorio"
+              className="flex items-center gap-2.5 min-w-0 text-left rounded-xl p-1 -m-1 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 transition cursor-pointer"
+            >
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-sky-500 flex items-center justify-center text-white shadow-sm shrink-0">
+                <ShieldCheck className="w-5 h-5" />
               </div>
-              <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                100% Local · IRPF {activeProfile.fiscalYear}
+              <div className="min-w-0">
+                <div className="font-extrabold tracking-tight text-sm sm:text-base text-slate-900 dark:text-white leading-tight truncate">
+                  FiscalIRPF <span className="text-emerald-500">Pro</span>
+                </div>
+                <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  100% Local · IRPF {activeProfile.fiscalYear}
+                </div>
               </div>
-            </div>
+            </button>
+
+            {showLogoMenu && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setShowLogoMenu(false)}
+                />
+                <div className="absolute left-0 mt-2 w-56 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-1.5 z-50 space-y-1">
+                  <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Modo de visualización
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewMode('mobile');
+                      setShowLogoMenu(false);
+                      showToast('Vista cambiada a Modo Móvil (auto).');
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold transition ${
+                      viewMode === 'mobile'
+                        ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Smartphone className="w-4 h-4" />
+                      Modo Móvil (auto)
+                    </span>
+                    {viewMode === 'mobile' && <span className="text-emerald-500">✓</span>}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewMode('desktop');
+                      setShowLogoMenu(false);
+                      showToast('Vista cambiada a Modo Escritorio / Portátil.');
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold transition ${
+                      viewMode === 'desktop'
+                        ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Monitor className="w-4 h-4" />
+                      Modo Escritorio / Portátil
+                    </span>
+                    {viewMode === 'desktop' && <span className="text-emerald-500">✓</span>}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
 
           {/* Selector de perfil + acciones */}
