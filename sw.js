@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fiscal-irpf-pro-pwa-v3';
+const CACHE_NAME = 'fiscal-irpf-pro-pwa-v4';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
